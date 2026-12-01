@@ -33,6 +33,8 @@ interface Data {
   autoDone: Record<string, number>
   /** Artifact links removed from the Artifacts list (app-side only). */
   hiddenArtifacts: Record<string, true>
+  /** sessionId -> PR links removed from that session's Pull requests panel (app-side only). */
+  hiddenPrs?: Record<string, Record<string, true>>
   /** Folders chosen in Settings; unset means the default. */
   paths: { workspace?: string; claudeDir?: string }
   /** Project folders used before, most recent first (for Switch Project). */
@@ -162,6 +164,19 @@ export const store = {
     delete d.pinned[sessionId]
     delete d.autoPin[sessionId]
     if (d.sessionLaunch) delete d.sessionLaunch[sessionId]
+    if (d.hiddenPrs) delete d.hiddenPrs[sessionId]
+    return save()
+  },
+
+  hiddenPrs: (sessionId: string): string[] => Object.keys(load().hiddenPrs?.[sessionId] ?? {}),
+  setPrHidden(sessionId: string, url: string, hidden: boolean) {
+    const d = load()
+    const all = (d.hiddenPrs ??= {})
+    const mine = { ...all[sessionId] }
+    if (hidden) mine[url] = true
+    else delete mine[url]
+    if (Object.keys(mine).length) all[sessionId] = mine
+    else delete all[sessionId]
     return save()
   },
 

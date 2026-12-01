@@ -66,6 +66,34 @@ describe('PrPanel refresh', () => {
   })
 })
 
+describe('removing a PR from the session view', () => {
+  const open = (n: number): PrLink => ({ ...pr(n), info: { title: `PR ${n}`, state: 'OPEN', draft: false, headRef: `b${n}` } })
+  const html = (prs: PrLink[], hidden?: string[]) => renderToStaticMarkup(<PrPanel prs={prs} sessionId="s" hidden={hidden} />)
+
+  it('every listed PR has a remove button', () => {
+    expect(html([open(1), open(2)]).match(/class="pr-remove"/g)).toHaveLength(2)
+  })
+
+  it('a removed PR leaves the list, folded under a count to restore it from', () => {
+    const out = html([open(1), open(2)], [pr(2).url])
+    expect(out).toContain('pull/1')
+    expect(out).not.toContain('pull/2')
+    expect(out).toContain('Show 1 removed')
+    expect(out.match(/class="pr-remove"/g)).toHaveLength(1)
+  })
+
+  it('with every PR removed, the way back is still there (not the empty message)', () => {
+    const out = html([open(1)], [pr(1).url])
+    expect(out).toContain('Show 1 removed')
+    expect(out).not.toContain('No PRs from this session')
+    expect(out).not.toContain('pr-refresh')
+  })
+
+  it('a removed link the session no longer has is ignored', () => {
+    expect(html([open(1)], [pr(99).url])).not.toContain('removed')
+  })
+})
+
 describe('related PRs in the session view', () => {
   const banner: PrLink = { ...pr(9207), info: { title: 'Remove old banner', state: 'MERGED', draft: false, headRef: 'sam/remove-banner', mentions: [] } }
 

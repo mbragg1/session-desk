@@ -240,6 +240,7 @@ async function scanSessions(): Promise<SessionSummary[]> {
     archived: store.isArchived(s.id),
     groupId: store.groupOf(s.id),
     pinned: store.isPinned(s.id),
+    hiddenPrs: store.hiddenPrs(s.id),
     // A status file outlives a crashed process; only trust it while one has the session open.
     activity: ptys.has(s.id) || s.liveElsewhere ? pickActivity(withTurnEnd(activityOf(s.id), s.turnEndedAt)) : null,
     launch: store.sessionLaunch(s.id)
@@ -360,6 +361,12 @@ const groupName = (name: unknown) => {
 ipcMain.handle('sessions:pin', async (_e, id: string, pinned: boolean) => {
   if (!UUID_RE.test(id)) throw new Error('not a session id')
   await store.setPinned(id, !!pinned)
+  notifySessions()
+})
+ipcMain.handle('sessions:hide-pr', async (_e, id: string, url: string, hidden: boolean) => {
+  if (!UUID_RE.test(id)) throw new Error('not a session id')
+  if (typeof url !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url)) throw new Error('not a PR link')
+  await store.setPrHidden(id, url, !!hidden)
   notifySessions()
 })
 ipcMain.handle('projects:collapsed', () => store.collapsedProjects())

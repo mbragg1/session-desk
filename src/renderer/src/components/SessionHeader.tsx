@@ -30,8 +30,25 @@ export function sessionPrs(own: PrLink[], ticket: LinearIssue | null): ShownPr[]
   return [...byUrl.values()]
 }
 
-function PrRow({ pr, focus }: { pr: ShownPr; focus?: PrFocus }) {
-  if (pr.related) return <RelatedRow pr={pr} />
+const prLabel = (pr: PrLink) => `${pr.repo.split('/').pop()}#${pr.number}`
+
+/** Takes the PR out of this session's panel; it stays under "removed" to put back. */
+function RemoveButton({ pr, onRemove }: { pr: PrLink; onRemove?: () => void }) {
+  if (!onRemove) return null
+  return (
+    <button
+      className="pr-remove"
+      aria-label={`Remove ${prLabel(pr)} from this session's list`}
+      title="Remove from this session's list (the PR itself isn't touched)"
+      onClick={onRemove}
+    >
+      ×
+    </button>
+  )
+}
+
+function PrRow({ pr, focus, onRemove }: { pr: ShownPr; focus?: PrFocus; onRemove?: () => void }) {
+  if (pr.related) return <RelatedRow pr={pr} onRemove={onRemove} />
   const marked = !!focus?.prUrls.includes(pr.url)
   return (
     <li className={marked ? 'pr-focus' : undefined}>
@@ -47,6 +64,7 @@ function PrRow({ pr, focus }: { pr: ShownPr; focus?: PrFocus }) {
           </span>
         )}
         {marked && <span className="hint pr-origin">{focus!.ticket}</span>}
+        <RemoveButton pr={pr} onRemove={onRemove} />
       </div>
       <PrStatusLine pr={pr} />
       <DeployLine pr={pr} />
@@ -55,7 +73,7 @@ function PrRow({ pr, focus }: { pr: ShownPr; focus?: PrFocus }) {
 }
 
 /** Attached for context (e.g. the PR that caused a bug): no state chip or CI, so it can't read as this ticket's fix. */
-function RelatedRow({ pr }: { pr: ShownPr }) {
+function RelatedRow({ pr, onRemove }: { pr: ShownPr; onRemove?: () => void }) {
   return (
     <li className="pr-related">
       <div className="pr-line">
@@ -69,15 +87,52 @@ function RelatedRow({ pr }: { pr: ShownPr }) {
         >
           related{pr.info ? `, ${pr.info.state.toLowerCase()}` : ''}
         </span>
+        <RemoveButton pr={pr} onRemove={onRemove} />
       </div>
     </li>
   )
 }
 
-export function PrPanel({ prs, sessionId, focus }: { prs: ShownPr[]; sessionId: string; focus?: PrFocus }) {
+/** A PR taken out of the list: one muted line, with a way back. */
+function RemovedRow({ pr, onRestore }: { pr: ShownPr; onRestore: () => void }) {
+  return (
+    <li className="pr-removed">
+      <div className="pr-line">
+        <ExternalLink href={pr.url} title={pr.info?.title}>
+          {prLabel(pr)}
+        </ExternalLink>
+        {pr.info && <span className="pr-title">{pr.info.title}</span>}
+        <button className="link-button pr-restore" onClick={onRestore}>
+          Restore
+        </button>
+      </div>
+    </li>
+  )
+}
+
+export function PrPanel({
+  prs: all,
+  sessionId,
+  focus,
+  hidden
+}: {
+  prs: ShownPr[]
+  sessionId: string
+  focus?: PrFocus
+  /** PR links removed from this session's list by hand. */
+  hidden?: string[]
+}) {
   const [showDone, setShowDone] = useState(false)
+  const [showRemoved, setShowRemoved] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-  useEffect(() => setShowDone(false), [sessionId])
+  useEffect(() => {
+    setShowDone(false)
+    setShowRemoved(false)
+  }, [sessionId])
+  const removed = all.filter((p) => hidden?.includes(p.url))
+  const prs = all.filter((p) => !removed.includes(p))
+  // The session list is re-read after the change, which redraws this panel.
+  const setHidden = (pr: PrLink, on: boolean) => void window.desk.setPrHidden(sessionId, pr.url, on).catch(() => {})
   // Background refreshes only re-read a PR every few minutes; this re-reads them now.
   const refresh = () => {
     setRefreshing(true)
@@ -102,16 +157,16 @@ export function PrPanel({ prs, sessionId, focus }: { prs: ShownPr[]; sessionId: 
           </button>
         )}
       </div>
-      {prs.length === 0 ? (
+      {all.length === 0 ? (
         <p className="empty">No PRs from this session or its ticket.</p>
       ) : (
         <ul className="pr-list">
           {[...focused, ...live].map((pr) => (
-            <PrRow key={pr.url} pr={pr} focus={focus} />
+            <PrRow key={pr.url} pr={pr} focus={focus} onRemove={() => setHidden(pr, true)} />
           ))}
           {done.length > 0 &&
             (showDone || focused.length + live.length === 0 ? (
-              done.map((pr) => <PrRow key={pr.url} pr={pr} focus={focus} />)
+              done.map((pr) => <PrRow key={pr.url} pr={pr} focus={focus} onRemove={() => setHidden(pr, true)} />)
             ) : (
               <li>
                 <button className="link-button pr-more" onClick={() => setShowDone(true)}>
@@ -120,8 +175,16 @@ export function PrPanel({ prs, sessionId, focus }: { prs: ShownPr[]; sessionId: 
               </li>
             ))}
           {related.map((pr) => (
-            <PrRow key={pr.url} pr={pr} />
+            <PrRow key={pr.url} pr={pr} onRemove={() => setHidden(pr, true)} />
           ))}
+          {removed.length > 0 && (
+            <li>
+              <button className="link-button pr-more" onClick={() => setShowRemoved((v) => !v)}>
+                {showRemoved ? 'Hide removed' : `Show ${removed.length} removed`}
+              </button>
+            </li>
+          )}
+          {showRemoved && removed.map((pr) => <RemovedRow key={pr.url} pr={pr} onRestore={() => setHidden(pr, false)} />)}
         </ul>
       )}
     </section>
@@ -154,7 +217,7 @@ export function SessionHeader({
       <header ref={ref} className={height ? 'session-header sized' : 'session-header'} style={height ? { height } : undefined}>
         <div className="panels">
           <TicketPanel session={session} issue={issue} prs={prs} onOpenPr={onOpenPr} openPrBlocked={openPrBlocked ?? null} />
-          <PrPanel prs={prs} sessionId={session.id} focus={focus} />
+          <PrPanel prs={prs} sessionId={session.id} focus={focus} hidden={session.hiddenPrs} />
         </div>
       </header>
       <RowResizer target={ref} onResize={setHeight} />
