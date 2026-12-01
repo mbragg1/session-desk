@@ -53,6 +53,7 @@ const api: DeskApi = {
   deleteGroup: (id) => ipcRenderer.invoke('groups:delete', id),
   setGroupCollapsed: (id, collapsed) => ipcRenderer.invoke('groups:collapse', id, collapsed),
   pinSession: (id, pinned) => ipcRenderer.invoke('sessions:pin', id, pinned),
+  setPrHidden: (id, url, hidden) => ipcRenderer.invoke('sessions:hide-pr', id, url, hidden),
   listCollapsedProjects: () => ipcRenderer.invoke('projects:collapsed'),
   setProjectCollapsed: (path, collapsed) => ipcRenderer.invoke('projects:collapse', path, collapsed),
   openInTerminal: (id) => ipcRenderer.invoke('sessions:openInTerminal', id),

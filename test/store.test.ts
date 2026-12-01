@@ -24,11 +24,22 @@ describe('store', () => {
     await store.setPinned('s1', true)
     await store.setArchived('s1', true)
     await store.setLink('s1', 'ENG-2')
+    await store.setPrHidden('s1', 'https://github.com/acme/api/pull/1', true)
     await store.forgetSession('s1')
+    expect(store.hiddenPrs('s1')).toEqual([])
     expect(store.groupOf('s1')).toBeNull()
     expect(store.isPinned('s1')).toBe(false)
     expect(store.isArchived('s1')).toBe(false)
     expect(store.links().s1).toBeUndefined()
+  })
+
+  it('removes a PR from one session only, and restores it', async () => {
+    const url = 'https://github.com/acme/api/pull/7'
+    await store.setPrHidden('s3', url, true)
+    expect(store.hiddenPrs('s3')).toEqual([url])
+    expect(store.hiddenPrs('s4')).toEqual([])
+    await store.setPrHidden('s3', url, false)
+    expect(store.hiddenPrs('s3')).toEqual([])
   })
 
   it('deleting a group returns its sessions instead of deleting them', async () => {

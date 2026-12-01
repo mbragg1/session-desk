@@ -93,6 +93,8 @@ export interface SessionSummary {
   groupId: string | null
   /** Shown in the Pinned section. Pinning keeps the group, as in the desktop app. */
   pinned: boolean
+  /** PR links removed from this session's Pull requests panel (app-side only; restorable there). */
+  hiddenPrs?: string[]
   /**
    * What Claude is doing, from the Claude Code hooks: working on a turn, or
    * waiting for you (turn finished, question asked, permission needed). Null
@@ -659,6 +661,8 @@ export interface DeskApi {
   deleteGroup(groupId: string): Promise<void>
   setGroupCollapsed(groupId: string, collapsed: boolean): Promise<void>
   pinSession(sessionId: string, pinned: boolean): Promise<void>
+  /** Removes a PR from one session's Pull requests panel (or restores it); doesn't touch GitHub or Linear. */
+  setPrHidden(sessionId: string, url: string, hidden: boolean): Promise<void>
   /** Project-folder sections (keyed by path) the user has collapsed. */
   listCollapsedProjects(): Promise<string[]>
   setProjectCollapsed(path: string, collapsed: boolean): Promise<void>

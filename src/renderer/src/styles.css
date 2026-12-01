@@ -1825,6 +1825,44 @@ a:hover {
   font-size: 12px;
 }
 
+/* Takes a PR out of this session's list; quiet until its row is hovered. */
+.pr-remove {
+  flex: none;
+  margin-left: auto;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  padding: 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.pr-line:hover .pr-remove,
+.pr-remove:focus-visible {
+  opacity: 1;
+}
+
+.pr-remove:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.pr-list li.pr-removed a,
+.pr-list li.pr-removed .pr-title {
+  color: var(--text-muted);
+}
+
+.pr-restore {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+}
+
 /* The panel's title, with a Refresh that re-reads its PRs from GitHub. */
 .pr-panel-head {
   display: flex;
