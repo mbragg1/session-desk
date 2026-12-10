@@ -4,7 +4,7 @@ import { formatBytes } from '../../../shared/memory'
 import { memoryTone } from './MemoryButton'
 import { errorMessage, timeAgo } from '../format'
 import { coreSessionEntries, type SessionActionHandlers } from '../sessionActions'
-import { ArtifactIcon, BoardIcon, BranchIcon, WorktreeIcon, ChevronIcon, FolderPlusIcon, LinkIcon, MoreIcon, PlusIcon, SearchIcon } from './icons'
+import { ArtifactIcon, BoardIcon, CloseIcon, BranchIcon, WorktreeIcon, ChevronIcon, FolderPlusIcon, LinkIcon, MoreIcon, PlusIcon, SearchIcon } from './icons'
 import { NerfguardButton } from './NerfguardButton'
 import { PopupMenu, type MenuEntry } from './PopupMenu'
 import { RenameField } from './SessionMenu'
@@ -460,12 +460,12 @@ export function Sidebar(props: Props) {
 
       {selection.ids.length > 0 && (
         <div className="selection-bar" role="toolbar" aria-label="Selected sessions">
-          <span>{selection.ids.length} selected</span>
+          <span className="selection-count">{selection.ids.length} selected</span>
           <button className="btn btn-small btn-danger" onClick={deleteSelected} title="Delete the selected sessions (⌫)">
             Delete…
           </button>
-          <button className="btn btn-small" onClick={() => setSelection(EMPTY)} title="Clear the selection (Esc)">
-            Clear
+          <button className="icon-button" onClick={() => setSelection(EMPTY)} aria-label="Clear selection" data-tip="Clear selection (Esc)">
+            <CloseIcon />
           </button>
         </div>
       )}
