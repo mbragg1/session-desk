@@ -1,8 +1,17 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { decide, listWorktreesCached, parsePorcelain, pruneWorktrees, REGENERABLE, removeWorktree } from '../src/main/worktrees'
+import {
+  afterStop,
+  decide,
+  listWorktreesCached,
+  parseCwdUsers,
+  parsePorcelain,
+  pruneWorktrees,
+  REGENERABLE,
+  removeWorktree
+} from '../src/main/worktrees'
 import type { WorktreeInfo } from '../src/shared/types'
 import { tmp } from './helpers'
 
@@ -23,6 +32,8 @@ const base = (over: Partial<WorktreeInfo>): Omit<WorktreeInfo, 'verdict' | 'reas
   missing: false,
   locked: false,
   inUseBy: null,
+  processes: [],
+  afterStop: null,
   changes: 0,
   notableIgnored: [],
   unpushed: 0,
@@ -53,6 +64,26 @@ describe('decide', () => {
   it('a worktree with no commits of its own is safe only once it is old', () => {
     expect(decide(base({ pushState: 'never', createdAt: Date.now() })).verdict).toBe('active')
     expect(decide(base({ pushState: 'never', createdAt: Date.now() - 30 * 86400_000 })).verdict).toBe('safe')
+  })
+})
+
+describe('processes running in a worktree', () => {
+  const merged = { number: 1, state: 'MERGED' as const, draft: false, url: 'u' }
+
+  it('can be stopped to remove it only when nothing else would be lost', () => {
+    expect(afterStop(base({ pr: merged, inUseBy: 'python3.12' }))).toEqual({ verdict: 'safe', reason: 'PR merged' })
+    expect(afterStop(base({ pr: { ...merged, state: 'OPEN' }, inUseBy: 'node' }))).toEqual({ verdict: 'active', reason: 'PR open' })
+    expect(afterStop(base({ pr: merged, inUseBy: 'node', changes: 3 }))).toBeNull()
+    expect(afterStop(base({ pr: merged, inUseBy: 'node', unpushed: 2 }))).toBeNull()
+    expect(afterStop(base({ pr: merged }))).toBeNull()
+  })
+
+  it('reads pid, command and cwd from lsof', () => {
+    const out = 'p101\nckubectl\nfcwd\nn/r-wt/eng-1\np102\ncpython3.12\nfcwd\nn/r-wt/eng-1/src\n'
+    expect(parseCwdUsers(out)).toEqual([
+      { pid: 101, command: 'kubectl', path: '/r-wt/eng-1' },
+      { pid: 102, command: 'python3.12', path: '/r-wt/eng-1/src' }
+    ])
   })
 })
 
@@ -146,4 +177,36 @@ describe('listing and removing real worktrees', () => {
     const left = (await listWorktreesCached(ws)).map((w) => w.path)
     expect(left.sort()).toEqual([unpushed, dirty].sort())
   })
+
+  it('stops exactly the processes it was listed with, then removes it', async () => {
+    const { ws, add } = setup()
+    const wt = add('eng-9006')
+    git(wt, 'push', '-q', '-u', 'origin', 'me/eng-9006')
+    // One at its root, one in a folder inside it.
+    mkdirSync(join(wt, 'src'))
+    const procs = [spawn('sleep', ['300'], { cwd: wt }), spawn('sleep', ['301'], { cwd: join(wt, 'src') })]
+    try {
+      const [w] = await listWorktreesCached(ws)
+      expect(w).toMatchObject({ verdict: 'blocked', reason: 'In use by sleep', afterStop: { verdict: 'active', reason: 'Pushed, no PR' } })
+      expect(w.processes.map((p) => p.pid).sort()).toEqual(procs.map((p) => p.pid).sort())
+
+      // Not asked to stop them: refused, nothing stopped.
+      await expect(removeWorktree(wt)).rejects.toThrow('In use by sleep')
+      expect(procs.every((p) => p.exitCode === null && p.signalCode === null)).toBe(true)
+
+      // One the user wasn't shown: refused, nothing stopped.
+      const late = spawn('sleep', ['302'], { cwd: wt })
+      procs.push(late)
+      await expect(removeWorktree(wt, false, true)).rejects.toThrow('Something else started in it since (sleep)')
+      expect(procs.every((p) => p.exitCode === null && p.signalCode === null)).toBe(true)
+      late.kill()
+      await new Promise((r) => late.once('exit', r))
+
+      await removeWorktree(wt, false, true)
+      expect(existsSync(wt)).toBe(false)
+      expect(procs.slice(0, 2).map((p) => p.signalCode)).toEqual(['SIGTERM', 'SIGTERM'])
+    } finally {
+      procs.forEach((p) => p.kill('SIGKILL'))
+    }
+  }, 30_000)
 })

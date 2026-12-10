@@ -356,8 +356,12 @@ export interface WorktreeInfo {
   ticket: string | null
   missing: boolean
   locked: boolean
-  /** Command name of a process whose working directory is inside it. */
+  /** Command names of the processes whose working directory is inside it. */
   inUseBy: string | null
+  /** Those processes. */
+  processes: { pid: number; command: string }[]
+  /** What it would be once those processes are stopped, when that makes it removable. */
+  afterStop: { verdict: 'safe' | 'active'; reason: string } | null
   /** Uncommitted and untracked (not ignored) entries. */
   changes: number
   /** Ignored files that aren't regenerable build output (.env, local settings); removal deletes them. */
@@ -693,7 +697,8 @@ export interface DeskApi {
   listWorktrees(): Promise<WorktreeInfo[]>
   /** Removes a worktree from the last listing (keeps its branch). */
   /** Removes a listed worktree; with deleteBranch, also its branch when that loses nothing (its PR merged or closed). */
-  removeWorktree(path: string, deleteBranch?: boolean): Promise<{ branchDeleted: boolean }>
+  /** `stopProcesses`: first stop the processes it was listed with (only for one with `afterStop`). */
+  removeWorktree(path: string, deleteBranch?: boolean, stopProcesses?: boolean): Promise<{ branchDeleted: boolean }>
   /** Clears stale entries for a repo's missing worktrees. */
   pruneWorktrees(repoPath: string): Promise<void>
   /** Tells the main process which session is on screen, so it isn't notified about it. */

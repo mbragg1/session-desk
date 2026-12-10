@@ -455,7 +455,9 @@ ipcMain.handle('worktrees:list', () => {
   const ws = workspace()
   return ws ? listWorktreesCached(ws) : []
 })
-ipcMain.handle('worktrees:remove', (_e, path: string, deleteBranch?: boolean) => removeWorktree(String(path), deleteBranch === true))
+ipcMain.handle('worktrees:remove', (_e, path: string, deleteBranch?: boolean, stopProcesses?: boolean) =>
+  removeWorktree(String(path), deleteBranch === true, stopProcesses === true)
+)
 // The session view asks on every sessions change (often, mid-turn); a few
 // seconds' reuse keeps that to a handful of local git calls.
 const branchCache = new Map<string, { at: number; result: Promise<TicketBranch[]> }>()

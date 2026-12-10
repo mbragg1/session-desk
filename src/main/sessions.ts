@@ -64,6 +64,14 @@ function promptText(message: unknown): string | null {
   return null
 }
 
+/** A typed slash command as the user wrote it (`/name args`), or null for any other text. */
+export function commandLine(text: string): string | null {
+  const name = /<command-name>([^<]*)<\/command-name>/.exec(text)?.[1]?.trim()
+  if (!name) return null
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1]?.trim()
+  return own(args ? `${name} ${args}` : name)
+}
+
 /**
  * What a transcript says so far. Transcripts only grow (lines are appended),
  * so a session that's working is read on from where the last read stopped:
@@ -80,6 +88,10 @@ interface ParseState {
   customTitle: string
   aiTitle: string
   firstPrompt: string
+  // The first slash command run (`/skill args`), and whether Claude has replied
+  // at all: a session started with a command and answered is a real session.
+  firstCommand: string
+  replied: boolean
   lastActivity: number
   userTurns: number
   prs: Map<string, PrLink>
@@ -110,6 +122,8 @@ function newState(): ParseState {
     customTitle: '',
     aiTitle: '',
     firstPrompt: '',
+    firstCommand: '',
+    replied: false,
     lastActivity: 0,
     userTurns: 0,
     prs: new Map(),
@@ -150,7 +164,10 @@ function feed(s: ParseState, text: string): void {
     if (line.includes('"type":"assistant"') && !line.includes('"isSidechain":true')) {
       const m = MODEL_RE.exec(line)?.[1]
       // `<synthetic>` marks replies the CLI made up itself (errors, interrupts).
-      if (m && !m.startsWith('<')) s.model = own(m)
+      if (m && !m.startsWith('<')) {
+        s.model = own(m)
+        s.replied = true
+      }
       // The reply's own effort comes after its content, which may hold a tool
       // call's own "effort" (a subagent asked for low effort, say): take the last.
       const efforts = [...line.matchAll(EFFORT_RE)]
@@ -225,6 +242,12 @@ function feed(s: ParseState, text: string): void {
             s.firstPrompt = text
             note(ticketsIn(text), 'prompt', i)
           }
+        } else if (text && !s.firstCommand && !d.toolUseResult) {
+          const command = commandLine(text)
+          if (command) {
+            s.firstCommand = command
+            note(ticketsIn(command), 'prompt', i)
+          }
         }
         break
       }
@@ -235,7 +258,8 @@ function feed(s: ParseState, text: string): void {
 
 /** The summary of what's been read so far; null until it has a session id and a prompt. */
 function summarize(s: ParseState, path: string): CacheEntry['summary'] {
-  if (!s.id || s.userTurns === 0) return null
+  // A bare `/clear` or `/model` gets no reply and is no session; `/skill args` is.
+  if (!s.id || (s.userTurns === 0 && !(s.firstCommand && s.replied))) return null
 
   const ranked = [...s.tickets.entries()]
     .sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1])
@@ -244,7 +268,8 @@ function summarize(s: ParseState, path: string): CacheEntry['summary'] {
   let title = s.customTitle
   let titleSource: SessionSummary['titleSource'] = 'custom'
   if (!title && s.aiTitle) [title, titleSource] = [s.aiTitle, 'ai']
-  if (!title && s.firstPrompt) [title, titleSource] = [s.firstPrompt.replace(/\s+/g, ' ').trim().slice(0, 80), 'prompt']
+  const prompt = s.firstPrompt || s.firstCommand
+  if (!title && prompt) [title, titleSource] = [prompt.replace(/\s+/g, ' ').trim().slice(0, 80), 'prompt']
   if (!title) [title, titleSource] = [s.id.slice(0, 8), 'id']
 
   return {

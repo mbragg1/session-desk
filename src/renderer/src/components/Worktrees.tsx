@@ -27,7 +27,8 @@ const VERDICT_HINT: Record<WorktreeVerdict, string> = {
   missing: 'Folder is gone; git still lists it'
 }
 
-type Confirm = { kind: 'one'; w: WorktreeInfo } | { kind: 'bulk'; list: WorktreeInfo[] }
+// `stop`: a worktree blocked only by processes running in it; they are stopped first.
+type Confirm = { kind: 'one'; w: WorktreeInfo; stop?: boolean } | { kind: 'bulk'; list: WorktreeInfo[] }
 
 export function Worktrees({ actionsTarget, notify }: Props) {
   const [list, setList] = useState<WorktreeInfo[] | null>(null)
@@ -68,15 +69,15 @@ export function Worktrees({ actionsTarget, notify }: Props) {
 
   const safe = (list ?? []).filter((w) => w.verdict === 'safe')
 
-  const remove = async (targets: WorktreeInfo[], deleteBranches: boolean) => {
+  const remove = async (targets: WorktreeInfo[], deleteBranches: boolean, stop = false) => {
     setConfirm(null)
     const failed: string[] = []
     const removed = new Set<string>()
     let branches = 0
     for (const [i, w] of targets.entries()) {
-      setBusy(`Removing ${i + 1} of ${targets.length}: ${w.label}`)
+      setBusy(stop ? `Stopping processes in ${w.label}` : `Removing ${i + 1} of ${targets.length}: ${w.label}`)
       try {
-        const r = await window.desk.removeWorktree(w.path, deleteBranches)
+        const r = await window.desk.removeWorktree(w.path, deleteBranches, stop)
         removed.add(w.path)
         if (r.branchDeleted) branches++
       } catch (e) {
@@ -184,12 +185,24 @@ export function Worktrees({ actionsTarget, notify }: Props) {
                         </ExternalLink>
                       )}
                     </td>
-                    <td className="wt-reason">{w.reason}</td>
+                    <td className="wt-reason" title={w.processes.map((p) => `${p.command} (pid ${p.pid})`).join('\n') || undefined}>
+                      {w.reason}
+                    </td>
                     <td className="wt-time muted">{w.lastCommitAt ? timeAgo(w.lastCommitAt) : ''}</td>
                     <td className="wt-action">
                       {(w.verdict === 'safe' || w.verdict === 'active') && (
                         <button className="btn btn-small" disabled={!!busy} onClick={() => setConfirm({ kind: 'one', w })}>
                           Remove…
+                        </button>
+                      )}
+                      {w.verdict === 'blocked' && w.afterStop && (
+                        <button
+                          className="btn btn-small"
+                          disabled={!!busy}
+                          title={`Stops ${w.processes.length} process${w.processes.length === 1 ? '' : 'es'} running in it, then removes it`}
+                          onClick={() => setConfirm({ kind: 'one', w, stop: true })}
+                        >
+                          Stop &amp; remove…
                         </button>
                       )}
                     </td>
@@ -213,11 +226,16 @@ function ConfirmRemove({
 }: {
   confirm: Confirm
   onCancel: () => void
-  onConfirm: (targets: WorktreeInfo[], deleteBranches: boolean) => void
+  onConfirm: (targets: WorktreeInfo[], deleteBranches: boolean, stop: boolean) => void
 }) {
   const targets = confirm.kind === 'one' ? [confirm.w] : confirm.list
+  const stop = confirm.kind === 'one' && !!confirm.stop && !!confirm.w.afterStop
+  // What each would be once its processes are stopped.
+  const verdictOf = (w: WorktreeInfo) => (stop && w.afterStop ? w.afterStop : w)
   // Only branches whose PR is merged or closed (every commit in it); others are always kept.
-  const finished = targets.filter((w) => w.verdict === 'safe' && w.branch && (w.pr?.state === 'MERGED' || w.pr?.state === 'CLOSED'))
+  const finished = targets.filter(
+    (w) => verdictOf(w).verdict === 'safe' && w.branch && (w.pr?.state === 'MERGED' || w.pr?.state === 'CLOSED')
+  )
   const [deleteBranches, setDeleteBranches] = useState(false)
   const withIgnored = targets.filter((w) => w.notableIgnored.length)
   const ignoredNames = [...new Set(withIgnored.flatMap((w) => w.notableIgnored))]
@@ -231,7 +249,7 @@ function ConfirmRemove({
         </h1>
         <p>
           {confirm.kind === 'one'
-            ? `${confirm.w.reason}. `
+            ? `${verdictOf(confirm.w).reason}. `
             : 'Each has a merged or closed PR, or no commits of its own, and nothing uncommitted or unpushed. '}
           The folders are deleted with <code>git worktree remove</code>, which refuses anything with changes.
         </p>
@@ -242,7 +260,20 @@ function ConfirmRemove({
             branch{finished.length === 1 ? '' : 'es'} whose PR is merged or closed (GitHub&rsquo;s are untouched)
           </label>
         )}
-        {confirm.kind === 'one' && confirm.w.verdict === 'active' && (
+        {stop && (
+          <div className="warn">
+            Stops {confirm.w.processes.length === 1 ? 'the process' : `these ${confirm.w.processes.length} processes`} running in
+            it first (SIGTERM, then SIGKILL after 5 seconds):
+            <ul className="wt-confirm-list">
+              {confirm.w.processes.map((p) => (
+                <li key={p.pid}>
+                  <code>{p.command}</code> <span className="muted">· pid {p.pid}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {confirm.kind === 'one' && verdictOf(confirm.w).verdict === 'active' && (
           <p className="warn">Its PR or branch is still active upstream. Everything is pushed, so you can add it back later.</p>
         )}
         {ignoredNames.length > 0 && (
@@ -265,8 +296,9 @@ function ConfirmRemove({
           <button className="btn" autoFocus onClick={onCancel}>
             Cancel
           </button>
-          <button className="btn btn-danger" onClick={() => onConfirm(targets, deleteBranches)}>
-            Remove{confirm.kind === 'bulk' ? ` ${targets.length}` : ''}
+          <button className="btn btn-danger" onClick={() => onConfirm(targets, deleteBranches, stop)}>
+            {stop ? 'Stop & remove' : 'Remove'}
+            {confirm.kind === 'bulk' ? ` ${targets.length}` : ''}
           </button>
         </div>
       </div>
