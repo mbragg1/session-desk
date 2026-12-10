@@ -4,6 +4,7 @@ import { basename, dirname, join, relative, sep } from 'node:path'
 import type { SessionSummary, SessionWorktree, TicketBranch, WorktreeInfo, WorktreeVerdict } from '../shared/types'
 import { loginPath } from './env'
 import { mapLimit } from './mapLimit'
+import { terminate } from './processes'
 import { ticketsIn } from './sessions'
 
 const CONCURRENCY = 6
@@ -175,26 +176,6 @@ export function afterStop(w: Omit<WorktreeInfo, 'verdict' | 'reason'>): Worktree
   return next.verdict === 'safe' || next.verdict === 'active' ? { verdict: next.verdict, reason: next.reason } : null
 }
 
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (e) {
-    // EPERM: it exists but isn't ours to signal.
-    return (e as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-async function waitGone(pids: number[], ms: number): Promise<number[]> {
-  const until = Date.now() + ms
-  let left = pids.filter(alive)
-  while (left.length && Date.now() < until) {
-    await new Promise((r) => setTimeout(r, 100))
-    left = left.filter(alive)
-  }
-  return left
-}
-
 /**
  * Stops the processes a worktree was listed with: SIGTERM, then SIGKILL for
  * any still running after 5 s. Refuses when a process not shown to the user
@@ -210,18 +191,11 @@ export async function stopProcessesIn(
   const now = users.filter((u) => within(w.path)(u.path))
   const unknown = now.filter((u) => !listed.has(u.pid))
   if (unknown.length) throw new Error(`Something else started in it since (${commandsOf(unknown)}); refresh first`)
-  const pids = now.map((u) => u.pid)
-  const send = (pid: number, sig: NodeJS.Signals) => {
-    try {
-      signal(pid, sig)
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw new Error(`Couldn't stop process ${pid}: ${(e as Error).message}`)
-    }
-  }
-  pids.forEach((pid) => send(pid, 'SIGTERM'))
-  let left = await waitGone(pids, grace)
-  left.forEach((pid) => send(pid, 'SIGKILL'))
-  left = await waitGone(left, 2000)
+  const left = await terminate(
+    now.map((u) => u.pid),
+    signal,
+    grace
+  )
   if (left.length) throw new Error(`Process${left.length > 1 ? 'es' : ''} ${left.join(', ')} would not stop`)
 }
 

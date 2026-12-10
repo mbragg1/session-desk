@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { LinearStatus, MemoryReport, NerfguardAction, PrFocus, SessionGroup, SessionSummary } from '../../../shared/types'
 import { formatBytes } from '../../../shared/memory'
 import { memoryTone } from './MemoryButton'
@@ -8,6 +8,7 @@ import { ArtifactIcon, BoardIcon, BranchIcon, WorktreeIcon, ChevronIcon, FolderP
 import { NerfguardButton } from './NerfguardButton'
 import { PopupMenu, type MenuEntry } from './PopupMenu'
 import { RenameField } from './SessionMenu'
+import { clickSelection, EMPTY, pruneSelection, type Selection } from '../selection'
 
 export type Nav =
   | { kind: 'new' }
@@ -33,6 +34,8 @@ interface Props {
   collapsedProjects: string[]
   onRename: (s: SessionSummary, name: string) => Promise<void>
   requestDelete: SessionActionHandlers['requestDelete']
+  /** Asks to delete a multi-selection (⌘/⇧-click rows, then ⌫ or the menu). */
+  requestDeleteMany: (sessions: SessionSummary[]) => void
   notify: SessionActionHandlers['notify']
   linear: LinearStatus | null
   onOpenLinear: () => void
@@ -50,6 +53,7 @@ export function Sidebar(props: Props) {
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ anchor: HTMLElement; entries: MenuEntry[] } | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
+  const [selection, setSelection] = useState<Selection>(EMPTY)
   const visible = sessions
 
   const active = visible.filter((s) => !s.archived)
@@ -77,6 +81,25 @@ export function Sidebar(props: Props) {
       .map(([path, items]) => ({ path, label: label(path), items, last: Math.max(...items.map((i) => i.lastActivity)) }))
       .sort((a, b) => b.last - a.last)
   }, [active, homeDir])
+
+  // Rows top to bottom as shown, for ⇧-click ranges.
+  const order = useMemo(
+    () => [
+      ...pinned,
+      ...groups.flatMap((g) => (g.collapsed ? [] : inGroup(g.id))),
+      ...projects.flatMap((p) => (props.collapsedProjects.includes(p.path) ? [] : p.items)),
+      ...(showArchived ? archived : [])
+    ].map((s) => s.id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sessions, groups, projects, props.collapsedProjects, showArchived]
+  )
+  useEffect(() => setSelection((sel) => pruneSelection(sel, order)), [order])
+  const selected = new Set(selection.ids)
+  const activeId = nav.kind === 'session' ? nav.id : null
+  const deleteSelected = () => {
+    const list = sessions.filter((s) => selected.has(s.id))
+    if (list.length) props.requestDeleteMany(list)
+  }
 
   const run = (fn: () => Promise<unknown>, done?: string) =>
     fn().then(
@@ -182,6 +205,17 @@ export function Sidebar(props: Props) {
     }
 
     const openMenu = (anchor: HTMLElement) => {
+      // A row in a multi-selection acts on the whole selection.
+      if (selected.has(s.id) && selected.size > 1) {
+        setMenu({
+          anchor,
+          entries: [
+            { label: `Delete ${selected.size} sessions…`, danger: true, onSelect: deleteSelected },
+            { label: 'Clear selection', onSelect: () => setSelection(EMPTY) }
+          ]
+        })
+        return
+      }
       const core = coreSessionEntries(s, groups, running.has(s.id), {
         startRename: () => setRenamingSession(s.id),
         requestDelete: props.requestDelete,
@@ -193,7 +227,8 @@ export function Sidebar(props: Props) {
     return (
       <li key={s.id}>
         <div
-          className={`session-row ${isActive ? 'active' : ''} ${s.archived ? 'archived' : ''} ${menu?.anchor.dataset.sid === s.id ? 'menu-open' : ''}`}
+          className={`session-row ${isActive ? 'active' : ''} ${selected.has(s.id) ? 'selected' : ''} ${s.archived ? 'archived' : ''} ${menu?.anchor.dataset.sid === s.id ? 'menu-open' : ''}`}
+          aria-selected={selected.has(s.id) || undefined}
           role="button"
           tabIndex={0}
           title={tooltip}
@@ -202,7 +237,17 @@ export function Sidebar(props: Props) {
             e.dataTransfer.setData(DRAG_TYPE, s.id)
             e.dataTransfer.effectAllowed = 'move'
           }}
-          onClick={() => onNav({ kind: 'session', id: s.id })}
+          onClick={(e) => {
+            if (e.metaKey || e.shiftKey) {
+              e.preventDefault()
+              setSelection((sel) => clickSelection(sel, s.id, order, { meta: e.metaKey, shift: e.shiftKey }, activeId))
+              return
+            }
+            setSelection(EMPTY)
+            onNav({ kind: 'session', id: s.id })
+          }}
+          // ⇧-click would otherwise select the rows' text.
+          onMouseDown={(e) => e.shiftKey && e.preventDefault()}
           onKeyDown={(e) => e.key === 'Enter' && onNav({ kind: 'session', id: s.id })}
           onContextMenu={(e) => {
             e.preventDefault()
@@ -298,7 +343,17 @@ export function Sidebar(props: Props) {
 
 
   return (
-    <aside className="sidebar">
+    <aside
+      className="sidebar"
+      onKeyDown={(e) => {
+        if (!selection.ids.length || (e.target as HTMLElement).closest('input, textarea')) return
+        if (e.key === 'Escape') setSelection(EMPTY)
+        else if (e.key === 'Backspace' || e.key === 'Delete') {
+          e.preventDefault()
+          deleteSelected()
+        }
+      }}
+    >
       {/* Shares the traffic-light row, like the native title bar. */}
       <div className="sidebar-toolbar">
         <button className="icon-button" data-tip="Jump to… (⌘K)" aria-label="Jump to" onClick={props.onOpenPalette}>
@@ -402,6 +457,18 @@ export function Sidebar(props: Props) {
           </section>
         )}
       </div>
+
+      {selection.ids.length > 0 && (
+        <div className="selection-bar" role="toolbar" aria-label="Selected sessions">
+          <span>{selection.ids.length} selected</span>
+          <button className="btn btn-small btn-danger" onClick={deleteSelected} title="Delete the selected sessions (⌫)">
+            Delete…
+          </button>
+          <button className="btn btn-small" onClick={() => setSelection(EMPTY)} title="Clear the selection (Esc)">
+            Clear
+          </button>
+        </div>
+      )}
 
       {menu && <PopupMenu anchor={menu.anchor} entries={menu.entries} onClose={() => setMenu(null)} align="right" />}
 

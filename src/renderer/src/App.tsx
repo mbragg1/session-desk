@@ -23,6 +23,7 @@ import { NerfguardPanel } from './components/NerfguardPanel'
 import { ModeButton, modeLabel } from './components/ModeButton'
 import { busyReason, readiness, startWork, startWorkNotice } from './startWork'
 import { draftSummary } from './draft'
+import { DeleteSessionsDialog } from './components/DeleteSessionsDialog'
 
 interface OpenTerm {
   id: string
@@ -84,7 +85,9 @@ export function App() {
   const [showLinear, setShowLinear] = useState(false)
   const [notice, setNotice] = useState<{ text: string; kind: 'info' | 'error'; at: number } | null>(null)
   const [groups, setGroups] = useState<SessionGroup[]>([])
-  const [confirmDelete, setConfirmDelete] = useState<SessionSummary | null>(null)
+  // Sessions waiting on the delete confirmation: one from a row's menu, or a sidebar multi-selection.
+  const [confirmDelete, setConfirmDelete] = useState<SessionSummary[] | null>(null)
+  const requestDelete = useCallback((s: SessionSummary) => setConfirmDelete([s]), [])
   const [paletteOpen, setPaletteOpen] = useState(false)
 
   const notify = useCallback(
@@ -354,17 +357,6 @@ export function App() {
     }
   }
 
-  const deleteSession = async (s: SessionSummary) => {
-    setConfirmDelete(null)
-    try {
-      await window.desk.deleteSession(s.id)
-      if (nav.kind === 'session' && nav.id === s.id) setNav({ kind: 'new' })
-      notify(`Moved “${s.title}” to the Trash`)
-    } catch (e) {
-      notify(errorMessage(e), 'error')
-    }
-  }
-
   const activeTermId = nav.kind === 'session' ? nav.id : nav.kind === 'new' ? (draft?.id ?? null) : null
   const activeTerm = terms.find((t) => t.id === activeTermId)
   useEffect(() => window.desk.setVisibleTerminal(activeTermId), [activeTermId])
@@ -482,7 +474,8 @@ export function App() {
         sessions={sessions}
         groups={groups}
         onRename={renameSession}
-        requestDelete={setConfirmDelete}
+        requestDelete={requestDelete}
+        requestDeleteMany={setConfirmDelete}
         notify={notify}
         nav={nav}
         running={runningIds}
@@ -506,7 +499,7 @@ export function App() {
               runningHere={runningIds.has(selected.id)}
               onStop={() => window.desk.ptyKill(selected.id)}
               onRename={renameSession}
-              requestDelete={setConfirmDelete}
+              requestDelete={requestDelete}
               notify={notify}
             />
           ) : (
@@ -676,28 +669,16 @@ export function App() {
       )}
 
       {confirmDelete && (
-        <div className="modal-backdrop" onMouseDown={() => setConfirmDelete(null)}>
-          <div
-            className="modal"
-            role="alertdialog"
-            aria-label="Delete session"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <h1>Delete “{confirmDelete.title}”?</h1>
-            <p>
-              Its transcript and Claude Code's per-session files (rewind checkpoints, session env) move to the
-              Trash. You can still put them back from Finder until the Trash is emptied.
-            </p>
-            <div className="modal-actions">
-              <button className="btn" autoFocus onClick={() => setConfirmDelete(null)}>
-                Cancel
-              </button>
-              <button className="btn btn-danger" onClick={() => deleteSession(confirmDelete)}>
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
+        <DeleteSessionsDialog
+          sessions={confirmDelete}
+          running={runningIds}
+          notify={notify}
+          onCancel={() => setConfirmDelete(null)}
+          onDone={(deleted) => {
+            setConfirmDelete(null)
+            if (nav.kind === 'session' && deleted.includes(nav.id)) setNav({ kind: 'new' })
+          }}
+        />
       )}
 
       {nerfguardAction && (

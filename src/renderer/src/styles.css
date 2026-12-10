@@ -204,6 +204,29 @@ a:hover {
   background: var(--active);
 }
 
+/* ⌘/⇧-click multi-selection: an accent tint, distinct from the open session's grey. */
+.session-row.selected {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.session-row.selected.active {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.selection-bar span {
+  flex: 1;
+  color: var(--text-muted);
+}
+
 .section-header {
   display: flex;
   align-items: center;
