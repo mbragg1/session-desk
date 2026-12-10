@@ -22,6 +22,7 @@ import { MemoryButton, useMemoryReport } from './components/MemoryButton'
 import { NerfguardPanel } from './components/NerfguardPanel'
 import { ModeButton, modeLabel } from './components/ModeButton'
 import { busyReason, readiness, startWork, startWorkNotice } from './startWork'
+import { draftSummary } from './draft'
 
 interface OpenTerm {
   id: string
@@ -67,6 +68,8 @@ export function App() {
   const [terms, setTerms] = useState<OpenTerm[]>([])
   // The unused new-session terminal, and the folder it starts in.
   const [draft, setDraft] = useState<{ id: string; cwd: string } | null>(null)
+  // Names given to unused chats (no transcript yet to hold them).
+  const [draftNames, setDraftNames] = useState<Record<string, string>>({})
   const [collapsedProjects, setCollapsedProjects] = useState<string[]>([])
   const [defaultCwd, setDefaultCwd] = useState('')
   // Distinguishes "not loaded yet" from "no projects folder chosen" (a new user).
@@ -119,8 +122,9 @@ export function App() {
 
   const sessions = useMemo(() => {
     const known = new Set(scanned.map((s) => s.id))
-    return [...Object.values(pending).filter((p) => !known.has(p.id)), ...scanned]
-  }, [scanned, pending])
+    const unused = draft && !known.has(draft.id) ? [draftSummary(draft, draftNames[draft.id])] : []
+    return [...unused, ...Object.values(pending).filter((p) => !known.has(p.id)), ...scanned]
+  }, [scanned, pending, draft, draftNames])
 
   // A pending session becomes a real one once its transcript exists.
   useEffect(() => {
@@ -232,7 +236,8 @@ export function App() {
   // Opening a session resumes it, unless another process already has it open:
   // two writers on one transcript corrupt it, so that needs an explicit choice.
   useEffect(() => {
-    if (selected && !selected.liveElsewhere) openTerm({ id: selected.id, resume: true, cwd: selected.startCwd })
+    // An unused chat has no transcript to resume: its terminal is started fresh.
+    if (selected && !selected.liveElsewhere) openTerm({ id: selected.id, resume: selected.transcriptPath !== '', cwd: selected.startCwd })
   }, [selected, openTerm])
 
   /** open: switch to it (a card click); a drag into In Progress starts it in the background. */
@@ -334,6 +339,7 @@ export function App() {
   const renameSession = async (s: SessionSummary, name: string) => {
     try {
       const result = await window.desk.renameSession(s.id, name)
+      if (!s.transcriptPath && draft?.id === s.id) setDraftNames((n) => ({ ...n, [s.id]: name }))
       if (result === 'prefilled') {
         // The typed /rename waits in that session's prompt: show it and focus it.
         setNav({ kind: 'session', id: s.id })
