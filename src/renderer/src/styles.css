@@ -1643,7 +1643,10 @@ a:hover {
 }
 
 .wt-action {
-  width: 104px;
+  /* Fits the widest button, "Stop & remove…"; buttons sit flush right. */
+  width: 140px;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .wt-dot {
