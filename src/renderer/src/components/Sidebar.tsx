@@ -54,6 +54,8 @@ export function Sidebar(props: Props) {
   const [menu, setMenu] = useState<{ anchor: HTMLElement; entries: MenuEntry[] } | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const [selection, setSelection] = useState<Selection>(EMPTY)
+  // A scrolled list gets a divider under the nav, or a half-clipped row looks like it runs under it.
+  const [scrolled, setScrolled] = useState(false)
   const visible = sessions
 
   const active = visible.filter((s) => !s.archived)
@@ -400,7 +402,7 @@ export function Sidebar(props: Props) {
         </button>
       </nav>
 
-      <div className="session-scroll">
+      <div className={`session-scroll ${scrolled ? 'scrolled' : ''}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
         {pinned.length > 0 && (
           <section className="group">
             <div className="section-header" {...toPinned}>

@@ -221,8 +221,8 @@ a:hover {
 .selection-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 10px 8px 18px;
+  gap: 4px;
+  padding: 8px 8px 8px 14px;
   border-top: 1px solid var(--border);
   font-size: 13px;
 }
@@ -277,6 +277,11 @@ a:hover {
   min-height: 0;
   overflow-y: auto;
   padding-bottom: 12px;
+  border-top: 1px solid transparent;
+}
+
+.session-scroll.scrolled {
+  border-top-color: var(--border);
 }
 
 .session-list-group {
