@@ -668,7 +668,10 @@ export interface DeskApi {
   archiveSession(sessionId: string, archived: boolean): Promise<void>
   revealTranscript(sessionId: string): Promise<void>
   /** Moves the session's transcript and its per-session Claude Code files to the macOS Trash. */
-  deleteSession(sessionId: string): Promise<void>
+  /** Stops what it left running (see sessionRigs), then moves its files to the Trash. */
+  deleteSession(sessionId: string): Promise<{ stopped: number }>
+  /** Processes each session started that still run (dev servers, test stacks): pid and name only. */
+  sessionRigs(sessionIds: string[]): Promise<Record<string, { pid: number; command: string }[]>>
   /** Files a session under a group; null returns it to the main Sessions list. */
   moveSession(sessionId: string, groupId: string | null): Promise<void>
 

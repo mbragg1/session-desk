@@ -30,6 +30,7 @@ import { openablePath, ticketContext } from './context'
 import { searchTranscripts } from './search'
 import { listArtifacts } from './artifacts'
 import { KICKOFFS, kickoffPrompt, ticketBrief, validPrBranch } from './ticketBrief'
+import { sessionRigs, stopSessionRigs } from './rigs'
 import { listWorktreesCached, pruneWorktrees, removeWorktree, sessionWorktrees, ticketBranches, worktreeSessionIds } from './worktrees'
 import { listBranches, removeBranch } from './branches'
 import { deleteRemoteBranch, listRemoteLeftovers } from './remoteBranches'
@@ -323,10 +324,16 @@ ipcMain.handle('sessions:archive', async (_e, id: string, archived: boolean) => 
   await store.setArchived(id, !!archived)
   notifySessions()
 })
+ipcMain.handle('sessions:rigs', (_e, ids: unknown) =>
+  sessionRigs(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string' && UUID_RE.test(id)).slice(0, 500) : [])
+)
 ipcMain.handle('sessions:delete', async (_e, id: string) => {
   const s = await findSession(id)
   if (ptys.has(id)) throw new Error('It is running here. Stop it first.')
   if (s.liveElsewhere) throw new Error(`It's open in ${s.liveElsewhere.entrypoint}. Close it there first.`)
+  // Dev servers and test stacks it left running go first: deleted, it can't
+  // be told to stop them, and nothing else would. Not deleted if one won't stop.
+  const stopped = await stopSessionRigs(id)
   // Everything Claude Code keys by this session id: the transcript, the
   // same-named folder beside it, rewind checkpoints and the session's env.
   // Moved to the Trash, not erased, so a mis-click can be undone in Finder.
@@ -346,6 +353,7 @@ ipcMain.handle('sessions:delete', async (_e, id: string) => {
   // The hook's status file is ours; nothing else would ever clean it up.
   await fs.rm(join(STATUS_DIR, id), { force: true })
   notifySessions()
+  return { stopped }
 })
 ipcMain.handle('sessions:move', async (_e, id: string, groupId: string | null) => {
   if (!UUID_RE.test(id)) throw new Error('not a session id')
