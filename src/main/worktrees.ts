@@ -85,16 +85,95 @@ const worktreeLabel = (repo: string, path: string): string => {
   return path.startsWith(base + sep) ? relative(base, path) : path
 }
 
-/** Which process (if any) has its working directory inside each path. */
-async function cwdUsers(): Promise<{ path: string; command: string }[]> {
-  const r = await run('lsof', ['-n', '-d', 'cwd', '-Fcn'])
-  const users: { path: string; command: string }[] = []
+interface CwdUser {
+  pid: number
+  command: string
+  path: string
+}
+
+/** `lsof -Fpcn` output: one p (pid), c (command), n (cwd) record per process. */
+export function parseCwdUsers(text: string): CwdUser[] {
+  const users: CwdUser[] = []
+  let pid = 0
   let command = ''
-  for (const line of r.out.split('\n')) {
-    if (line.startsWith('c')) command = line.slice(1)
-    else if (line.startsWith('n')) users.push({ path: line.slice(1), command })
+  for (const line of text.split('\n')) {
+    if (line.startsWith('p')) pid = Number(line.slice(1))
+    else if (line.startsWith('c')) command = line.slice(1)
+    else if (line.startsWith('n') && pid) users.push({ pid, command, path: line.slice(1) })
   }
-  return users
+  return users.filter((u) => u.pid !== process.pid)
+}
+
+/** Every process and its working directory. */
+async function cwdUsers(): Promise<CwdUser[]> {
+  return parseCwdUsers((await run('lsof', ['-n', '-d', 'cwd', '-Fpcn'])).out)
+}
+
+const within = (root: string) => (p: string) => p === root || p.startsWith(root + sep)
+
+/** The command names, most common first: "python3.12, temporal". */
+export const commandsOf = (users: { command: string }[]): string | null => {
+  if (!users.length) return null
+  const counts = new Map<string, number>()
+  for (const u of users) counts.set(u.command, (counts.get(u.command) ?? 0) + 1)
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c).join(', ')
+}
+
+/** Removable once the processes in it stop: nothing else would be lost. */
+export function afterStop(w: Omit<WorktreeInfo, 'verdict' | 'reason'>): WorktreeInfo['afterStop'] {
+  if (!w.inUseBy) return null
+  const next = decide({ ...w, inUseBy: null })
+  return next.verdict === 'safe' || next.verdict === 'active' ? { verdict: next.verdict, reason: next.reason } : null
+}
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    // EPERM: it exists but isn't ours to signal.
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+async function waitGone(pids: number[], ms: number): Promise<number[]> {
+  const until = Date.now() + ms
+  let left = pids.filter(alive)
+  while (left.length && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 100))
+    left = left.filter(alive)
+  }
+  return left
+}
+
+/**
+ * Stops the processes a worktree was listed with: SIGTERM, then SIGKILL for
+ * any still running after 5 s. Refuses when a process not shown to the user
+ * has started in it since, so nothing is stopped that wasn't confirmed.
+ */
+export async function stopProcessesIn(
+  w: Pick<WorktreeInfo, 'path' | 'processes'>,
+  users: CwdUser[],
+  signal: (pid: number, sig: NodeJS.Signals) => void = (pid, sig) => process.kill(pid, sig),
+  grace = 5000
+): Promise<void> {
+  const listed = new Set(w.processes.map((p) => p.pid))
+  const now = users.filter((u) => within(w.path)(u.path))
+  const unknown = now.filter((u) => !listed.has(u.pid))
+  if (unknown.length) throw new Error(`Something else started in it since (${commandsOf(unknown)}); refresh first`)
+  const pids = now.map((u) => u.pid)
+  const send = (pid: number, sig: NodeJS.Signals) => {
+    try {
+      signal(pid, sig)
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw new Error(`Couldn't stop process ${pid}: ${(e as Error).message}`)
+    }
+  }
+  pids.forEach((pid) => send(pid, 'SIGTERM'))
+  let left = await waitGone(pids, grace)
+  left.forEach((pid) => send(pid, 'SIGKILL'))
+  left = await waitGone(left, 2000)
+  if (left.length) throw new Error(`Process${left.length > 1 ? 'es' : ''} ${left.join(', ')} would not stop`)
 }
 
 export interface PrRef {
@@ -223,7 +302,7 @@ export async function listWorktrees(workspace: string): Promise<WorktreeInfo[]> 
         pushState = 'never'
       }
     }
-    const inside = (p: string) => p === w.path || p.startsWith(w.path + sep)
+    const inUse = exists ? users.filter((u) => within(w.path)(u.path)) : []
     const base: Omit<WorktreeInfo, 'verdict' | 'reason'> = {
       repo: repoName(workspace, repo),
       repoPath: repo,
@@ -234,7 +313,9 @@ export async function listWorktrees(workspace: string): Promise<WorktreeInfo[]> 
       ticket: ticketsIn(w.branch ?? '')[0] ?? ticketsIn(w.path)[0] ?? null,
       missing: !exists,
       locked: w.locked,
-      inUseBy: exists ? (users.find((u) => inside(u.path))?.command ?? null) : null,
+      inUseBy: commandsOf(inUse),
+      processes: inUse.map((u) => ({ pid: u.pid, command: u.command })),
+      afterStop: null,
       changes,
       notableIgnored,
       unpushed,
@@ -243,7 +324,7 @@ export async function listWorktrees(workspace: string): Promise<WorktreeInfo[]> 
       lastCommitAt,
       createdAt
     }
-    return { ...base, ...decide(base) }
+    return { ...base, afterStop: afterStop(base), ...decide(base) }
   })
 }
 
@@ -326,24 +407,26 @@ export async function listWorktreesCached(workspace: string): Promise<WorktreeIn
  * Removes a listed worktree after re-checking it: still clean, nothing
  * running in it. Then `git worktree remove` without --force, which itself
  * refuses uncommitted or untracked changes and locked worktrees. The branch
- * is kept.
+ * is kept. With `stopProcesses`, a worktree blocked only by processes running
+ * in it has exactly those stopped first.
  */
-export async function removeWorktree(path: string, deleteBranch = false): Promise<{ branchDeleted: boolean }> {
+export async function removeWorktree(path: string, deleteBranch = false, stopProcesses = false): Promise<{ branchDeleted: boolean }> {
   const w = listed.get(path)
   if (!w) throw new Error('Refresh the list first')
-  if (w.verdict === 'blocked' || w.verdict === 'missing') throw new Error(w.reason)
+  const verdict = stopProcesses && w.afterStop ? w.afterStop.verdict : w.verdict
+  if (verdict === 'blocked' || verdict === 'missing') throw new Error(w.reason)
   const status = await git(w.path, 'status', '--porcelain', '--untracked-files=normal')
   if (!status.ok || status.out.trim()) throw new Error('It has uncommitted changes now')
-  const inside = (p: string) => p === w.path || p.startsWith(w.path + sep)
-  const user = (await cwdUsers()).find((u) => inside(u.path))
-  if (user) throw new Error(`In use by ${user.command}`)
+  if (stopProcesses && w.afterStop) await stopProcessesIn(w, await cwdUsers())
+  const users = (await cwdUsers()).filter((u) => within(w.path)(u.path))
+  if (users.length) throw new Error(`In use by ${commandsOf(users)}`)
   const r = await git(w.repoPath, 'worktree', 'remove', w.path)
   if (!r.ok) throw new Error(r.err.trim() || `git refused to remove ${w.label}`)
   listed.delete(path)
   // Its branch too, only when that loses nothing: its PR is merged or closed
   // (the verdict already required every commit to be in it), and the branch
   // still points where the worktree was.
-  const finished = w.verdict === 'safe' && (w.pr?.state === 'MERGED' || w.pr?.state === 'CLOSED')
+  const finished = verdict === 'safe' && (w.pr?.state === 'MERGED' || w.pr?.state === 'CLOSED')
   if (!deleteBranch || !w.branch || !finished) return { branchDeleted: false }
   const tip = await git(w.repoPath, 'rev-parse', '--verify', '--quiet', `refs/heads/${w.branch}`)
   if (!tip.ok || tip.out.trim() !== w.head) return { branchDeleted: false }

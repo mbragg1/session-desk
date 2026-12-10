@@ -57,6 +57,28 @@ describe('parseSession', () => {
     expect(await parseSession(path)).toBeNull()
   })
 
+  it('keeps a session started with a slash command once Claude replies', async () => {
+    // A skill run from a new chat: the only typed turn is the command.
+    const dir = tmp()
+    const command = {
+      ...userTurn(
+        '<command-message>vendor-assessment</command-message>\n<command-name>/vendor-assessment</command-name>\n<command-args>https://acme.test/ ENG-8812</command-args>'
+      )
+    }
+    const skill = userTurn('Base directory for this skill: /skills/vendor-assessment', { isMeta: true })
+    const reply = { type: 'assistant', message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: 'On it.' }] } }
+
+    expect(await parseSession(writeTranscript(dir, ID, [command, skill]))).toBeNull()
+    const s = await parseSession(writeTranscript(dir, ID, [command, skill, reply]))
+    expect(s).toMatchObject({ id: ID, title: '/vendor-assessment https://acme.test/ ENG-8812', titleSource: 'prompt', tickets: ['ENG-8812'] })
+    // A command that only changed a setting got no reply: still no session.
+    const local = userTurn('<command-name>/model</command-name>\n<command-args>opus</command-args>')
+    expect(await parseSession(writeTranscript(dir, ID, [local]))).toBeNull()
+    // Synthetic replies (errors, interrupts) are made up by the CLI, not Claude.
+    const synthetic = { type: 'assistant', message: { model: '<synthetic>', content: [] } }
+    expect(await parseSession(writeTranscript(dir, ID, [command, synthetic]))).toBeNull()
+  })
+
   it('collects PRs the session opened, once each', async () => {
     const dir = tmp()
     const link = { type: 'pr-link', prNumber: 365, prUrl: 'https://github.com/o/r/pull/365', prRepository: 'o/r' }
