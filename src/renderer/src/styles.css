@@ -129,6 +129,11 @@ a:hover {
   min-height: 0;
 }
 
+/* Only the session list gives up height: a squeezed nav paints its rows over the list. */
+.sidebar > :not(.session-scroll) {
+  flex-shrink: 0;
+}
+
 .sidebar-toolbar,
 .topbar {
   height: 52px;
@@ -216,15 +221,25 @@ a:hover {
 .selection-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 18px;
+  gap: 4px;
+  padding: 8px 8px 8px 14px;
   border-top: 1px solid var(--border);
   font-size: 13px;
 }
 
-.selection-bar span {
+/* Fits the narrowest sidebar (200px) on one line: the count gives way first. */
+.selection-count {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-muted);
+}
+
+.selection-bar .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .section-header {
@@ -262,6 +277,11 @@ a:hover {
   min-height: 0;
   overflow-y: auto;
   padding-bottom: 12px;
+  border-top: 1px solid transparent;
+}
+
+.session-scroll.scrolled {
+  border-top-color: var(--border);
 }
 
 .session-list-group {

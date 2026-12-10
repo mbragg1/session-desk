@@ -24,6 +24,12 @@ export const PlusIcon = () => (
   </Icon>
 )
 
+export const CloseIcon = () => (
+  <Icon>
+    <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+  </Icon>
+)
+
 export const BoardIcon = () => (
   <Icon>
     <rect x="2.5" y="3" width="11" height="10" rx="1.5" />

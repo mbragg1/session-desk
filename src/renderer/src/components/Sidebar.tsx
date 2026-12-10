@@ -4,7 +4,7 @@ import { formatBytes } from '../../../shared/memory'
 import { memoryTone } from './MemoryButton'
 import { errorMessage, timeAgo } from '../format'
 import { coreSessionEntries, type SessionActionHandlers } from '../sessionActions'
-import { ArtifactIcon, BoardIcon, BranchIcon, WorktreeIcon, ChevronIcon, FolderPlusIcon, LinkIcon, MoreIcon, PlusIcon, SearchIcon } from './icons'
+import { ArtifactIcon, BoardIcon, CloseIcon, BranchIcon, WorktreeIcon, ChevronIcon, FolderPlusIcon, LinkIcon, MoreIcon, PlusIcon, SearchIcon } from './icons'
 import { NerfguardButton } from './NerfguardButton'
 import { PopupMenu, type MenuEntry } from './PopupMenu'
 import { RenameField } from './SessionMenu'
@@ -54,6 +54,8 @@ export function Sidebar(props: Props) {
   const [menu, setMenu] = useState<{ anchor: HTMLElement; entries: MenuEntry[] } | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const [selection, setSelection] = useState<Selection>(EMPTY)
+  // A scrolled list gets a divider under the nav, or a half-clipped row looks like it runs under it.
+  const [scrolled, setScrolled] = useState(false)
   const visible = sessions
 
   const active = visible.filter((s) => !s.archived)
@@ -400,7 +402,7 @@ export function Sidebar(props: Props) {
         </button>
       </nav>
 
-      <div className="session-scroll">
+      <div className={`session-scroll ${scrolled ? 'scrolled' : ''}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
         {pinned.length > 0 && (
           <section className="group">
             <div className="section-header" {...toPinned}>
@@ -460,12 +462,12 @@ export function Sidebar(props: Props) {
 
       {selection.ids.length > 0 && (
         <div className="selection-bar" role="toolbar" aria-label="Selected sessions">
-          <span>{selection.ids.length} selected</span>
+          <span className="selection-count">{selection.ids.length} selected</span>
           <button className="btn btn-small btn-danger" onClick={deleteSelected} title="Delete the selected sessions (⌫)">
             Delete…
           </button>
-          <button className="btn btn-small" onClick={() => setSelection(EMPTY)} title="Clear the selection (Esc)">
-            Clear
+          <button className="icon-button" onClick={() => setSelection(EMPTY)} aria-label="Clear selection" data-tip="Clear selection (Esc)">
+            <CloseIcon />
           </button>
         </div>
       )}
