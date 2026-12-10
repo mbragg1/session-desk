@@ -4,8 +4,8 @@ import type { AutoPin } from '../src/main/store'
 import type { BoardCard } from '../src/shared/types'
 
 const card = (column: BoardCard['column'], ...sessionIds: string[]) => ({ column, sessionIds })
-const plan = (cards: ReturnType<typeof card>[], pinned: string[] = [], records: Record<string, AutoPin> = {}) =>
-  planPins(cards, (id) => pinned.includes(id), (id) => records[id])
+const plan = (cards: ReturnType<typeof card>[], pinned: string[] = [], records: Record<string, AutoPin> = {}, grouped: string[] = []) =>
+  planPins(cards, (id) => pinned.includes(id), (id) => records[id], (id) => grouped.includes(id))
 
 describe('pinning sessions as their tickets move', () => {
   it('pins the sessions of a ticket that left To Do, and nothing in To Do', () => {
@@ -33,5 +33,17 @@ describe('pinning sessions as their tickets move', () => {
 
   it('pins again when a Done ticket is reopened', () => {
     expect(plan([card('in_progress', 'b')], [], { b: 'unpinned' })).toEqual([{ sessionId: 'b', pin: true, record: 'pinned' }])
+  })
+
+  it('leaves a session in a group of your own where it is', () => {
+    // Started, or reopened: not pinned, and nothing recorded.
+    expect(plan([card('in_progress', 'g'), card('in_review', 'b')], [], {}, ['g'])).toEqual([
+      { sessionId: 'b', pin: true, record: 'pinned' }
+    ])
+    expect(plan([card('in_progress', 'g')], [], { g: 'unpinned' }, ['g'])).toEqual([])
+    // Back out of the group with the ticket still going: pinned then.
+    expect(plan([card('in_progress', 'g')], [], {}, [])).toEqual([{ sessionId: 'g', pin: true, record: 'pinned' }])
+    // Pinned by you as well as grouped: Pinned wins in the sidebar, so it is kept as before.
+    expect(plan([card('in_progress', 'm')], ['m'], {}, ['m'])).toEqual([{ sessionId: 'm', pin: true, record: 'kept' }])
   })
 })
