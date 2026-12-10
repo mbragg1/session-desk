@@ -109,12 +109,13 @@ describe('scan cache on disk', () => {
     setTicketKeys(['ENG'])
     expect(restoreScanCache(saved)).toBe(true)
     appendFileSync(path, JSON.stringify({ type: 'custom-title', sessionId: ID, customTitle: 'ENG-1234 renamed' }) + '\n')
+    appendFileSync(path, JSON.stringify({ ...userTurn('in the worktree', { cwd: '/work/acme-app-1234' }), sessionId: ID }) + '\n')
     const resumed = await scan()
 
     setTicketKeys(['OPS'])
     setTicketKeys(['ENG'])
     expect(resumed).toEqual(await scan())
-    expect(resumed).toMatchObject({ title: 'ENG-1234 renamed', tickets: ['ENG-1234'] })
+    expect(resumed).toMatchObject({ title: 'ENG-1234 renamed', tickets: ['ENG-1234'], cwds: ['/work/acme-app', '/work/acme-app-1234'] })
   })
 
   it('ignores a cache made for other ticket keys or another version', () => {

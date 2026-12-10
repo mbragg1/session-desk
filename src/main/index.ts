@@ -30,7 +30,7 @@ import { openablePath, ticketContext } from './context'
 import { searchTranscripts } from './search'
 import { listArtifacts } from './artifacts'
 import { KICKOFFS, kickoffPrompt, ticketBrief, validPrBranch } from './ticketBrief'
-import { listWorktreesCached, pruneWorktrees, removeWorktree, ticketBranches } from './worktrees'
+import { listWorktreesCached, pruneWorktrees, removeWorktree, sessionWorktrees, ticketBranches, worktreeSessionIds } from './worktrees'
 import { listBranches, removeBranch } from './branches'
 import { deleteRemoteBranch, listRemoteLeftovers } from './remoteBranches'
 import { watchMemory } from './memory'
@@ -451,9 +451,11 @@ ipcMain.handle('pr:refresh', async (_e, urls: unknown) => {
   recentScan = null
   notifySessions()
 })
-ipcMain.handle('worktrees:list', () => {
+ipcMain.handle('worktrees:list', async () => {
   const ws = workspace()
-  return ws ? listWorktreesCached(ws) : []
+  if (!ws) return []
+  const [list, ss] = await Promise.all([listWorktreesCached(ws), sessions()])
+  return list.map((w) => ({ ...w, sessionIds: worktreeSessionIds(w, ss) }))
 })
 ipcMain.handle('worktrees:remove', (_e, path: string, deleteBranch?: boolean, stopProcesses?: boolean) =>
   removeWorktree(String(path), deleteBranch === true, stopProcesses === true)
@@ -476,6 +478,11 @@ ipcMain.handle('worktrees:forTicket', (_e, ticket: string, heads: unknown) => {
   return result
 })
 const BRANCH_CACHE_MS = 3000
+ipcMain.handle('worktrees:forSession', (_e, cwds: unknown) => {
+  const ws = workspace()
+  if (!ws || !Array.isArray(cwds)) return []
+  return sessionWorktrees(ws, cwds.filter((c): c is string => typeof c === 'string').slice(0, 200)).catch(() => [])
+})
 ipcMain.handle('worktrees:prune', (_e, repoPath: string) => pruneWorktrees(String(repoPath)))
 ipcMain.handle('branches:list', async () => {
   const ws = workspace()

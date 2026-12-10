@@ -28,6 +28,7 @@ export function draftSummary(draft: { id: string; cwd: string }, name?: string):
     model: null,
     effort: null,
     contextTokens: null,
+    cwds: [draft.cwd],
     launch: null
   }
 }

@@ -115,6 +115,8 @@ export interface SessionSummary {
   effort: string | null
   /** Tokens in context at Claude's latest reply (input plus cache), from the transcript; null before the first. */
   contextTokens: number | null
+  /** Every working directory the session was in (Claude's `cd`s included), from the transcript. */
+  cwds: string[]
   /** Model and effort chosen for this session in the app (applied whenever the app starts it); null if none. */
   launch: SessionLaunch | null
 }
@@ -343,6 +345,14 @@ export interface TicketBranch {
   changes: number
 }
 
+/** A worktree a session worked in: still there, or its folder is gone. */
+export interface SessionWorktree {
+  path: string
+  /** Relative to the folder holding its repo, as the Worktrees view shows it. */
+  label: string
+  removed: boolean
+}
+
 export interface WorktreeInfo {
   /** Repo folder name under the workspace, e.g. api. */
   repo: string
@@ -374,6 +384,8 @@ export interface WorktreeInfo {
   lastCommitAt: number
   /** When the worktree was added (its .git file's birth time). */
   createdAt: number
+  /** Sessions that worked in it or are about its ticket or PR, most recent first. */
+  sessionIds: string[]
   verdict: WorktreeVerdict
   reason: string
 }
@@ -613,6 +625,8 @@ export interface DeskApi {
    * it, or a checkout of one of its PRs (`prHeads`: their repo and branch).
    */
   ticketBranches(ticket: string, prHeads?: { repo: string; branch: string }[]): Promise<TicketBranch[]>
+  /** The worktrees a session worked in, found from its working directories. */
+  sessionWorktrees(cwds: string[]): Promise<SessionWorktree[]>
   /** Saves a model and/or effort for this session only (applied the next time it starts). */
   setSessionLaunch(sessionId: string, choice: { model?: string; effort?: string; permissionMode?: 'bypassPermissions' | null }): Promise<void>
   /** Stops a session's process and resolves once it has exited. */

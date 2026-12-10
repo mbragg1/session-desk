@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import { namesTicket } from '../../../shared/prs'
-import type { LinearIssue, PrFocus, PrLink, SessionSummary, TicketBranch, TicketContext } from '../../../shared/types'
+import type { LinearIssue, PrFocus, PrLink, SessionSummary, SessionWorktree, TicketBranch, TicketContext } from '../../../shared/types'
 import { errorMessage, timeAgo } from '../format'
 import { FolderIcon, NoteIcon } from './icons'
 import { DeployLine, ExternalLink, PrBadge, PrStatusLine, TicketLink } from './links'
@@ -197,7 +197,8 @@ export function SessionHeader({
   linearConnected,
   focus,
   onOpenPr,
-  openPrBlocked
+  openPrBlocked,
+  onOpenWorktrees
 }: {
   session: SessionSummary
   linearConnected: boolean
@@ -206,6 +207,7 @@ export function SessionHeader({
   onOpenPr?: (b: TicketBranch) => void
   /** Why it can't be asked right now (busy, a dialog open, open elsewhere). */
   openPrBlocked?: string | null
+  onOpenWorktrees?: () => void
 }) {
   const primary = session.tickets[0]
   const issue = useIssue(primary, linearConnected)
@@ -216,7 +218,14 @@ export function SessionHeader({
     <>
       <header ref={ref} className={height ? 'session-header sized' : 'session-header'} style={height ? { height } : undefined}>
         <div className="panels">
-          <TicketPanel session={session} issue={issue} prs={prs} onOpenPr={onOpenPr} openPrBlocked={openPrBlocked ?? null} />
+          <TicketPanel
+            session={session}
+            issue={issue}
+            prs={prs}
+            onOpenPr={onOpenPr}
+            openPrBlocked={openPrBlocked ?? null}
+            onOpenWorktrees={onOpenWorktrees}
+          />
           <PrPanel prs={prs} sessionId={session.id} focus={focus} hidden={session.hiddenPrs} />
         </div>
       </header>
@@ -327,14 +336,17 @@ function TicketPanel({
   issue,
   prs,
   onOpenPr,
-  openPrBlocked
+  openPrBlocked,
+  onOpenWorktrees
 }: {
   session: SessionSummary
   issue: LinearIssue | null
   prs: ShownPr[]
   onOpenPr?: (b: TicketBranch) => void
   openPrBlocked: string | null
+  onOpenWorktrees?: () => void
 }) {
+  const worktrees = useSessionWorktrees(session.cwds)
   const primary = session.tickets[0]
   // The ticket's own PRs: their branches find a taken-over PR's checkout, whose names say nothing of the ticket.
   const branches = useTicketBranches(
@@ -433,8 +445,56 @@ function TicketPanel({
           )}
         </>
       )}
+      {!editing && worktrees.length > 0 && <WorktreesLine worktrees={worktrees} onOpen={onOpenWorktrees} />}
       {!editing && <TicketContextView ticket={primary ?? null} prNumbers={prs.map((p) => p.number)} />}
     </section>
+  )
+}
+
+/** The worktrees the session worked in, re-read when sessions change (one removed, or a new cd). */
+function useSessionWorktrees(cwds: string[]): SessionWorktree[] {
+  const [worktrees, setWorktrees] = useState<SessionWorktree[]>([])
+  const key = cwds.join('\n')
+  useEffect(() => {
+    setWorktrees([])
+    if (!cwds.length) return
+    let live = true
+    const load = () =>
+      window.desk
+        .sessionWorktrees(cwds)
+        .then((w) => live && setWorktrees(w))
+        .catch(() => {})
+    void load()
+    const off = window.desk.onSessionsChanged(load)
+    return () => {
+      live = false
+      off()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  return worktrees
+}
+
+/** "Worktrees: api-1234 · web-1234 (removed)"; live ones first, and they open the Worktrees view. */
+export function WorktreesLine({ worktrees, onOpen }: { worktrees: SessionWorktree[]; onOpen?: () => void }) {
+  const ordered = [...worktrees.filter((w) => !w.removed), ...worktrees.filter((w) => w.removed)]
+  return (
+    <div className="ticket-others session-worktrees">
+      Worktree{worktrees.length === 1 ? '' : 's'}:{' '}
+      {ordered.map((w, i) => (
+        <span key={w.path} title={w.removed ? `${w.path} (folder removed)` : w.path}>
+          {i > 0 && ' · '}
+          {w.removed || !onOpen ? (
+            <code className={w.removed ? 'muted' : undefined}>{w.label}</code>
+          ) : (
+            <button className="link-button" onClick={onOpen}>
+              {w.label}
+            </button>
+          )}
+          {w.removed && <span className="muted"> (removed)</span>}
+        </span>
+      ))}
+    </div>
   )
 }
 

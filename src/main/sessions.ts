@@ -110,6 +110,8 @@ interface ParseState {
   effort: string | null
   // Tokens in context at the latest reply: its input plus cache reads and writes.
   contextTokens: number | null
+  // Every working directory seen, in first-seen order.
+  cwds: Set<string>
 }
 
 function newState(): ParseState {
@@ -136,8 +138,24 @@ function newState(): ParseState {
     turnEndedAt: 0,
     model: null,
     effort: null,
-    contextTokens: null
+    contextTokens: null,
+    cwds: new Set()
   }
+}
+
+// A long session wanders through many folders; the first ones are the ones that say what it worked on.
+const MAX_CWDS = 200
+/**
+ * A line's cwd, unparsed: a cheap check for a folder not seen yet, run on
+ * nearly every line. One with an escape in it comes back '' (never seen), so
+ * that line is parsed.
+ */
+const cwdOf = (line: string): string => {
+  const at = line.indexOf('"cwd":"')
+  if (at < 0) return ''
+  const end = line.indexOf('"', at + 7)
+  const raw = line.slice(at + 7, end)
+  return raw.includes('\\') ? '' : raw
 }
 
 /** A copy of a string, so a short piece cut from a line can't keep the whole read alive in V8. */
@@ -161,7 +179,8 @@ function feed(s: ParseState, text: string): void {
     if (!line) continue
     // Model and effort are read straight off the line: every reply carries them,
     // and parsing each one would be the bulk of the scan.
-    if (line.includes('"type":"assistant"') && !line.includes('"isSidechain":true')) {
+    const assistant = line.includes('"type":"assistant"')
+    if (assistant && !line.includes('"isSidechain":true')) {
       const m = MODEL_RE.exec(line)?.[1]
       // `<synthetic>` marks replies the CLI made up itself (errors, interrupts).
       if (m && !m.startsWith('<')) {
@@ -182,7 +201,7 @@ function feed(s: ParseState, text: string): void {
       line.includes('"type":"custom-title"') ||
       line.includes('"type":"ai-title"') ||
       line.includes('"type":"pr-link"') ||
-      (line.includes('"type":"assistant"') && TOOL_HINT.test(line)) ||
+      (assistant && (TOOL_HINT.test(line) || !s.cwds.has(cwdOf(line)))) ||
       line.includes('"subtype":"turn_duration"') ||
       (!s.startCwd && line.includes('"cwd"'))
     if (!interesting) continue
@@ -194,6 +213,7 @@ function feed(s: ParseState, text: string): void {
     }
     if (d.sessionId && !s.id) s.id = d.sessionId
     if (d.cwd && !s.startCwd) s.startCwd = d.cwd
+    if (typeof d.cwd === 'string' && !d.isSidechain && !s.cwds.has(d.cwd) && s.cwds.size < MAX_CWDS) s.cwds.add(own(d.cwd))
     if (d.entrypoint && !s.entrypoint) s.entrypoint = d.entrypoint
     if (d.timestamp) s.lastActivity = Math.max(s.lastActivity, Date.parse(d.timestamp) || 0)
 
@@ -288,7 +308,8 @@ function summarize(s: ParseState, path: string): CacheEntry['summary'] {
     turnEndedAt: s.turnEndedAt,
     model: s.model,
     effort: s.effort,
-    contextTokens: s.contextTokens
+    contextTokens: s.contextTokens,
+    cwds: [...s.cwds]
   }
 }
 
@@ -454,13 +475,14 @@ export async function listSessions(opts: {
 // The scan cache on disk, so a launch reads only what was appended since the
 // last run instead of every transcript in full (hundreds of MB for a long
 // history). Bump the version whenever ParseState or what feed() reads changes.
-const SCAN_CACHE_VERSION = 1
+const SCAN_CACHE_VERSION = 2
 
-type SavedState = Omit<ParseState, 'prs' | 'tickets' | 'scored' | 'planCalls'> & {
+type SavedState = Omit<ParseState, 'prs' | 'tickets' | 'scored' | 'planCalls' | 'cwds'> & {
   prs: [string, PrLink][]
   tickets: [string, [number, number]][]
   scored: string[]
   planCalls: string[]
+  cwds: string[]
 }
 
 /** The cache as JSON, for the ticket keys it was read with. */
@@ -470,7 +492,7 @@ export function serializeScanCache(): string {
     const s = e.state
     entries.push([
       path,
-      { ...e, state: { ...s, prs: [...s.prs], tickets: [...s.tickets], scored: [...s.scored], planCalls: [...s.planCalls] } }
+      { ...e, state: { ...s, prs: [...s.prs], tickets: [...s.tickets], scored: [...s.scored], planCalls: [...s.planCalls], cwds: [...s.cwds] } }
     ])
   }
   return JSON.stringify({ version: SCAN_CACHE_VERSION, ticketKeys, entries })
@@ -494,7 +516,14 @@ export function restoreScanCache(json: string): boolean {
     const s = e.state
     cache.set(path, {
       ...e,
-      state: { ...s, prs: new Map(s.prs), tickets: new Map(s.tickets), scored: new Set(s.scored), planCalls: new Set(s.planCalls) }
+      state: {
+        ...s,
+        prs: new Map(s.prs),
+        tickets: new Map(s.tickets),
+        scored: new Set(s.scored),
+        planCalls: new Set(s.planCalls),
+        cwds: new Set(s.cwds)
+      }
     })
   }
   return true

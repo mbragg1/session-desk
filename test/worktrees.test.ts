@@ -10,7 +10,9 @@ import {
   parsePorcelain,
   pruneWorktrees,
   REGENERABLE,
-  removeWorktree
+  removeWorktree,
+  sessionWorktrees,
+  worktreeSessionIds
 } from '../src/main/worktrees'
 import type { WorktreeInfo } from '../src/shared/types'
 import { tmp } from './helpers'
@@ -41,6 +43,7 @@ const base = (over: Partial<WorktreeInfo>): Omit<WorktreeInfo, 'verdict' | 'reas
   pr: null,
   lastCommitAt: 0,
   createdAt: 0,
+  sessionIds: [],
   ...over
 })
 
@@ -84,6 +87,28 @@ describe('processes running in a worktree', () => {
       { pid: 101, command: 'kubectl', path: '/r-wt/eng-1' },
       { pid: 102, command: 'python3.12', path: '/r-wt/eng-1/src' }
     ])
+  })
+})
+
+describe("a worktree's sessions", () => {
+  const s = (id: string, over: { cwds?: string[]; tickets?: string[]; prs?: { url: string }[] } = {}) => ({
+    id,
+    cwds: over.cwds ?? ['/r'],
+    tickets: over.tickets ?? [],
+    prs: (over.prs ?? []).map((p) => ({ repo: 'o/r', number: 1, url: p.url }))
+  })
+
+  it('worked in it, about its ticket, or opened its PR; keeps the order given', () => {
+    const w = { path: '/r-wt/eng-1', ticket: 'ENG-1', pr: { number: 5, state: 'OPEN' as const, draft: false, url: 'pr5' } }
+    const sessions = [
+      s('cd-in', { cwds: ['/r', '/r-wt/eng-1/src'] }),
+      s('ticket', { tickets: ['ENG-1'] }),
+      s('opened-pr', { prs: [{ url: 'pr5' }] }),
+      s('mentions-only', { tickets: ['ENG-2', 'ENG-1'] }),
+      s('prefix', { cwds: ['/r-wt/eng-10'] })
+    ]
+    expect(worktreeSessionIds(w, sessions)).toEqual(['cd-in', 'ticket', 'opened-pr'])
+    expect(worktreeSessionIds({ path: '/r-onb', ticket: null, pr: null }, [s('x', { cwds: ['/r-onb'] }), s('y')])).toEqual(['x'])
   })
 })
 
@@ -176,6 +201,31 @@ describe('listing and removing real worktrees', () => {
     expect(branches).toEqual(expect.arrayContaining(['me/eng-9001', 'me/eng-9002', 'me/eng-9003', 'me/eng-9004', 'me/eng-9005']))
     const left = (await listWorktreesCached(ws)).map((w) => w.path)
     expect(left.sort()).toEqual([unpushed, dirty].sort())
+  })
+
+  it("finds a session's worktrees from its folders, live or removed", async () => {
+    const { ws, repo, add } = setup()
+    const live = add('eng-9101')
+    const gone = add('eng-9102')
+    rmSync(gone, { recursive: true })
+    mkdirSync(join(ws, 'evidence', 'ENG-9101'), { recursive: true })
+    git(repo, 'worktree', 'add', '-q', '-b', 'me/side', join(ws, 'api-side'), 'origin/main')
+    const cwds = [
+      ws,
+      join(repo, 'src'),
+      join(live, 'pkg'),
+      join(ws, 'evidence', 'ENG-9101'),
+      gone,
+      join(ws, 'api-wt', 'eng-9102', 'deep'),
+      join(ws, 'api-side'),
+      join(ws, 'scratch-gone'),
+      '/elsewhere/api-1234'
+    ]
+    expect(await sessionWorktrees(ws, cwds)).toEqual([
+      { path: live, label: 'api-wt/eng-9101', removed: false },
+      { path: gone, label: 'api-wt/eng-9102', removed: true },
+      { path: join(ws, 'api-side'), label: 'api-side', removed: false }
+    ])
   })
 
   it('stops exactly the processes it was listed with, then removes it', async () => {

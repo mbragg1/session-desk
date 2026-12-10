@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { WorktreeInfo, WorktreeVerdict } from '../../../shared/types'
+import type { SessionSummary, WorktreeInfo, WorktreeVerdict } from '../../../shared/types'
 import { errorMessage, timeAgo } from '../format'
 import { RefreshIcon } from './icons'
 import { ExternalLink, TicketLink } from './links'
@@ -8,6 +8,9 @@ import { ExternalLink, TicketLink } from './links'
 interface Props {
   actionsTarget: HTMLElement | null
   notify: (text: string, kind?: 'info' | 'error') => void
+  /** For the titles of each worktree's sessions. */
+  sessions: SessionSummary[]
+  onOpenSession: (id: string) => void
 }
 
 type Filter = 'all' | WorktreeVerdict
@@ -30,7 +33,8 @@ const VERDICT_HINT: Record<WorktreeVerdict, string> = {
 // `stop`: a worktree blocked only by processes running in it; they are stopped first.
 type Confirm = { kind: 'one'; w: WorktreeInfo; stop?: boolean } | { kind: 'bulk'; list: WorktreeInfo[] }
 
-export function Worktrees({ actionsTarget, notify }: Props) {
+export function Worktrees({ actionsTarget, notify, sessions, onOpenSession }: Props) {
+  const titleOf = useMemo(() => new Map(sessions.map((s) => [s.id, s.title])), [sessions])
   const [list, setList] = useState<WorktreeInfo[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [filter, setFilter] = useState<Filter>('all')
@@ -183,6 +187,15 @@ export function Worktrees({ actionsTarget, notify }: Props) {
                             {w.pr.state === 'OPEN' ? (w.pr.draft ? 'Draft' : 'Open') : w.pr.state === 'MERGED' ? 'Merged' : 'Closed'}
                           </span>
                         </ExternalLink>
+                      )}
+                      {w.sessionIds.length > 0 && (
+                        <button
+                          className="link-button"
+                          title={`Open its most recent session:\n${w.sessionIds.map((id) => titleOf.get(id) ?? id.slice(0, 8)).join('\n')}`}
+                          onClick={() => onOpenSession(w.sessionIds[0])}
+                        >
+                          {w.sessionIds.length} session{w.sessionIds.length === 1 ? '' : 's'}
+                        </button>
                       )}
                     </td>
                     <td className="wt-reason" title={w.processes.map((p) => `${p.command} (pid ${p.pid})`).join('\n') || undefined}>

@@ -32,6 +32,7 @@ const api: DeskApi = {
   listRemoteLeftovers: () => ipcRenderer.invoke('branches:remoteLeftovers'),
   deleteRemoteBranch: (slug, branch) => ipcRenderer.invoke('branches:deleteRemote', slug, branch),
   ticketBranches: (ticket, prHeads) => ipcRenderer.invoke('worktrees:forTicket', ticket, prHeads),
+  sessionWorktrees: (cwds) => ipcRenderer.invoke('worktrees:forSession', cwds),
   ptyKickoff: (id, ticket, kind, prBranch) => ipcRenderer.invoke('pty:kickoff', id, ticket, kind, prBranch),
   // Output arrives batched (see main/ptyBatch.ts): one call per session in it, in order.
   onPtyData: (cb) =>
