@@ -79,6 +79,21 @@ describe('parseSession', () => {
     expect(await parseSession(writeTranscript(dir, ID, [command, synthetic]))).toBeNull()
   })
 
+  it("records every folder the session worked in, in order, but not a subagent's", async () => {
+    const dir = tmp()
+    const s = await parseSession(
+      writeTranscript(dir, ID, [
+        userTurn('start'),
+        { type: 'assistant', cwd: '/work/acme-app-8812', message: { model: 'claude-opus-5-5', content: [] } },
+        userTurn('more', { cwd: '/work/acme-app-8812/src' }),
+        userTurn('agent', { cwd: '/work/elsewhere', isSidechain: true }),
+        userTurn('back', { cwd: '/work/acme-app' }),
+        userTurn('a "quoted" path', { cwd: '/work/odd "name"' })
+      ])
+    )
+    expect(s?.cwds).toEqual(['/work/acme-app', '/work/acme-app-8812', '/work/acme-app-8812/src', '/work/odd "name"'])
+  })
+
   it('collects PRs the session opened, once each', async () => {
     const dir = tmp()
     const link = { type: 'pr-link', prNumber: 365, prUrl: 'https://github.com/o/r/pull/365', prRepository: 'o/r' }

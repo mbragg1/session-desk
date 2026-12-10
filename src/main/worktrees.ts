@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
-import type { TicketBranch, WorktreeInfo, WorktreeVerdict } from '../shared/types'
+import type { SessionSummary, SessionWorktree, TicketBranch, WorktreeInfo, WorktreeVerdict } from '../shared/types'
 import { loginPath } from './env'
 import { mapLimit } from './mapLimit'
 import { ticketsIn } from './sessions'
@@ -78,6 +78,55 @@ export async function reposIn(workspace: string): Promise<string[]> {
 
 /** A repo's display name: its path under the project folder, or its folder name when it is the project. */
 export const repoName = (workspace: string, repo: string): string => relative(workspace, repo) || basename(repo)
+
+/**
+ * The worktrees among a session's working directories, in the order it first
+ * went into them. Worktrees sit next to their repo (`api-1234`, `api-wt/eng-1`),
+ * so a folder there counts when it is a linked worktree (its .git is a file),
+ * or when it is gone and named like one (`<repo>-…`): removing worktrees is
+ * what makes those folders go. Main checkouts and other folders (evidence/,
+ * notes) are left out.
+ */
+export async function sessionWorktrees(workspace: string, cwds: string[]): Promise<SessionWorktree[]> {
+  const repos = await reposIn(workspace)
+  const repoSet = new Set(repos)
+  const bases = [...new Set(repos.map((r) => dirname(r)))]
+  const roots = new Map<string, { base: string; first: string }>()
+  for (const cwd of cwds) {
+    const base = bases.find((b) => cwd.startsWith(b + sep))
+    if (!base) continue
+    const parts = relative(base, cwd).split(sep)
+    const root = join(base, parts[0].endsWith('-wt') && parts[1] ? join(parts[0], parts[1]) : parts[0])
+    if (!repoSet.has(root) && !roots.has(root)) roots.set(root, { base, first: parts[0] })
+  }
+  const found = await mapLimit([...roots], CONCURRENCY, async ([path, { base, first }]) => {
+    const git = await fs.stat(join(path, '.git')).catch(() => null)
+    const label = relative(base, path)
+    if (git?.isFile()) return { path, label, removed: false }
+    if (git || (await fs.stat(path).catch(() => null))) return null
+    const named = repos.some((r) => dirname(r) === base && first.startsWith(`${basename(r)}-`))
+    return named ? { path, label, removed: true } : null
+  })
+  return found.filter((w): w is SessionWorktree => w !== null)
+}
+
+/**
+ * A worktree's sessions, in the order given (most recent first): those whose
+ * working directory was ever inside it, or that are about its ticket, or that
+ * opened its PR.
+ */
+export function worktreeSessionIds(
+  w: Pick<WorktreeInfo, 'path' | 'ticket' | 'pr'>,
+  sessions: Pick<SessionSummary, 'id' | 'cwds' | 'tickets' | 'prs'>[]
+): string[] {
+  const inside = within(w.path)
+  return sessions
+    .filter(
+      (s) =>
+        s.cwds.some(inside) || (!!w.ticket && s.tickets[0] === w.ticket) || (!!w.pr && s.prs.some((p) => p.url === w.pr!.url))
+    )
+    .map((s) => s.id)
+}
 
 /** A worktree's path for display: relative to the folder holding its repo, where ticket worktrees go. */
 const worktreeLabel = (repo: string, path: string): string => {
@@ -322,7 +371,8 @@ export async function listWorktrees(workspace: string): Promise<WorktreeInfo[]> 
       pushState,
       pr: pr ? { number: pr.number, state: pr.state, draft: pr.draft, url: pr.url } : null,
       lastCommitAt,
-      createdAt
+      createdAt,
+      sessionIds: []
     }
     return { ...base, afterStop: afterStop(base), ...decide(base) }
   })

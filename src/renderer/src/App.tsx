@@ -270,6 +270,7 @@ export function App() {
         model: null,
         effort: null,
         contextTokens: null,
+        cwds: [defaultCwd],
         launch: null
       }
     }))
@@ -545,7 +546,14 @@ export function App() {
           />
         )}
 
-        {nav.kind === 'worktrees' && <Worktrees actionsTarget={topbarActions} notify={notify} />}
+        {nav.kind === 'worktrees' && (
+          <Worktrees
+            actionsTarget={topbarActions}
+            notify={notify}
+            sessions={sessions}
+            onOpenSession={(id) => setNav({ kind: 'session', id })}
+          />
+        )}
         {nav.kind === 'branches' && (
           <Branches actionsTarget={topbarActions} notify={notify} onOpenSession={(id) => setNav({ kind: 'session', id })} />
         )}
@@ -560,6 +568,7 @@ export function App() {
             focus={nav.focus}
             onOpenPr={(b) => askOpenPr(selected, b)}
             openPrBlocked={busyReason(readiness(selected, runningIds))}
+            onOpenWorktrees={() => setNav({ kind: 'worktrees' })}
           />
         )}
 

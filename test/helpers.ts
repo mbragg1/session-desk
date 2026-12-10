@@ -48,6 +48,7 @@ export function session(over: Partial<SessionSummary>): SessionSummary {
     model: null,
     effort: null,
     contextTokens: null,
+    cwds: [],
     launch: null,
     ...over
   }
