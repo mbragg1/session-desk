@@ -1,14 +1,14 @@
 import { execFile } from 'node:child_process'
 import { promises as fs, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Notification, screen, shell } from 'electron'
 import { CONFIG_NAME, loadProjectConfig, projectConfig, projectConfigStatus, starterConfig, watchProjectConfig } from './projectConfig'
 import { defaultModel, withDefaultContext } from './modelChoice'
 import { findNerfguard, forgetNerfguardStatus, NERFGUARD_ACTIONS, nerfguardStatus } from './nerfguard'
 import { ToolTerminal } from './toolTerminal'
 import { readModelCatalog } from './modelCatalog'
 import { installStatusLine, readUsage } from './usage'
-import type { Column, Kickoff, LinearStatus, PermissionMode, PtyStartRequest, RenameResult, SessionSummary, Settings, TicketBranch } from '../shared/types'
+import type { Column, Kickoff, LinearStatus, PermissionMode, PtyStartRequest, RenameResult, SessionSummary, Settings, TicketBranch, WindowHandover } from '../shared/types'
 import { COLUMNS, EFFORT_CHOICES, NERFGUARD_INSTALL_COMMAND } from '../shared/types'
 import { parsePrUrl, refreshPrInfo, requestGreptileReview, withInfo } from './github'
 import { Indicators } from './indicators'
@@ -16,7 +16,7 @@ import { fetchBoard, fetchIssue, invalidate, linearStatus, moveIssue, refreshPrT
 import { applyLinks, buildBoard } from './link'
 import { cleanName, MODE_CYCLE, PtyManager } from './pty'
 import { hookApply, hookPreview, hookStatus } from './hookInstaller'
-import { installMenu, setProjectActions } from './menu'
+import { installMenu, setProjectActions, setRebuildWindow } from './menu'
 import { claudeDir, defaultClaudeDir, describeClaudeDir, loadShellClaudeDir, workspace } from './paths'
 import { listSessions, restoreScanCache, serializeScanCache, setTicketKeys, watchSessions } from './sessions'
 import { PtyBatcher } from './ptyBatch'
@@ -35,6 +35,7 @@ import { listWorktreesCached, pruneWorktrees, removeWorktree, sessionWorktrees, 
 import { listBranches, removeBranch } from './branches'
 import { deleteRemoteBranch, listRemoteLeftovers } from './remoteBranches'
 import { watchMemory } from './memory'
+import { reachableBounds, WindowRebuilder } from './windowRebuild'
 import { formatBytes } from '../shared/memory'
 
 // One state folder for dev and the installed app (whose name differs), so
@@ -84,10 +85,55 @@ const ptys = new PtyManager(
   (id, mode) => win?.webContents.send('pty:mode', id, mode)
 )
 
-function createWindow(): void {
-  win = new BrowserWindow({
+// What the window reports only it knows, and the copy waiting for the window replacing it.
+let windowState: unknown = null
+let handover: { state: unknown } | null = null
+// Sessions being started: their opening turn is prepared before the process exists.
+let startingPtys = 0
+
+const rebuilder = new WindowRebuilder({
+  auto: () => store.prefs().drawForScreenSharing,
+  busy: () => startingPtys > 0,
+  // A command in the NerfGuard panel (a sign-in, say) is shown only by this window.
+  deferAuto: () => !win || win.isMinimized() || app.isHidden() || tool.running,
+  rebuild: rebuildWindow
+})
+
+/** Replaces the window with a new one showing the same thing in the same place. Sessions keep running. */
+function rebuildWindow(): void {
+  const old = win
+  if (!old) {
+    showWindow()
+    return
+  }
+  const normal = old.getNormalBounds()
+  const bounds = reachableBounds(
+    normal,
+    screen.getAllDisplays().map((d) => d.workArea),
+    screen.getDisplayMatching(normal).workArea
+  )
+  const maximized = old.isMaximized()
+  const fullscreen = old.isFullScreen()
+  const focused = old.isFocused()
+  const zoom = old.webContents.getZoomLevel()
+  const state = windowState
+  // Gone first, so the two never both act on the same sessions.
+  old.destroy()
+  handover = { state }
+  createWindow({ ...bounds, fullscreen, show: false })
+  const w = win!
+  w.webContents.once('did-finish-load', () => w.webContents.setZoomLevel(zoom))
+  if (maximized && !fullscreen) w.maximize()
+  // Don't take the keyboard from another app.
+  if (focused) w.show()
+  else w.showInactive()
+}
+
+function createWindow(place: Electron.BrowserWindowConstructorOptions = {}): void {
+  const w = new BrowserWindow({
     width: 1440,
     height: 900,
+    ...place,
     minWidth: 900,
     minHeight: 600,
     titleBarStyle: 'hiddenInset',
@@ -100,6 +146,9 @@ function createWindow(): void {
       contextIsolation: true
     }
   })
+  win = w
+  // It's new: nothing from before it calls for another.
+  rebuilder.cancel()
   // Never let the renderer navigate away or open windows; route links out.
   win.webContents.setWindowOpenHandler(({ url }) => {
     openExternal(url)
@@ -107,9 +156,14 @@ function createWindow(): void {
   })
   // On macOS closing the window leaves the app (and its sessions) running.
   win.on('closed', () => {
+    if (win !== w) return
     win = null
     activeSessionId = null
+    windowState = null
+    handover = null
+    rebuilder.cancel()
   })
+  win.on('restore', () => rebuilder.check())
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else win.loadFile(join(__dirname, '../renderer/index.html'))
 }
@@ -676,6 +730,7 @@ const tool = new ToolTerminal(
   (code) => {
     forgetNerfguardStatus()
     win?.webContents.send('tool:exit', code)
+    rebuilder.check()
   }
 )
 ipcMain.handle('nerfguard:run', async (_e, action: unknown, cols: unknown, rows: unknown) => {
@@ -723,6 +778,16 @@ ipcMain.handle('settings:reset', async (_e, key: 'workspace' | 'claudeDir') => {
   return settingsView()
 })
 ipcMain.handle('pty:start', async (_e, sent: PtyStartRequest) => {
+  startingPtys++
+  try {
+    return await startPty(sent)
+  } finally {
+    startingPtys--
+    // After the reply, so a rebuild waiting for this finds the session running.
+    setImmediate(() => rebuilder.check())
+  }
+})
+async function startPty(sent: PtyStartRequest): Promise<string> {
   // The session's saved model/effort comes from here, never from the renderer.
   const chosen = store.sessionLaunch(sent.sessionId)
   const req: PtyStartRequest = {
@@ -745,7 +810,7 @@ ipcMain.handle('pty:start', async (_e, sent: PtyStartRequest) => {
     singleRepo
   })
   return ptys.start({ ...req, kickoff }, brief, kickoff && kickoffPrompt(kickoff, req.ticket!, prBranch))
-})
+}
 /** Types a kickoff turn into a session already open here and idle at its prompt. */
 ipcMain.handle('pty:kickoff', async (_e, sessionId: string, ticket: string, kind: Kickoff, branch?: unknown) => {
   const prBranch = validPrBranch(branch)
@@ -835,6 +900,16 @@ ipcMain.on('open-external', (_e, url: string) => openExternal(url))
 ipcMain.on('ui:active', (_e, id: string | null) => {
   activeSessionId = typeof id === 'string' && UUID_RE.test(id) ? id : null
 })
+ipcMain.on('ui:saveState', (e, state: unknown) => {
+  if (e.sender === win?.webContents) windowState = state
+})
+/** Once, for the window that replaced another. */
+ipcMain.handle('ui:takeState', (e): WindowHandover | null => {
+  if (!handover || e.sender !== win?.webContents) return null
+  const { state } = handover
+  handover = null
+  return { state, running: [...ptys.roots().keys()] }
+})
 ipcMain.on('ui:visibleTerminal', (_e, id: string | null) => {
   visibleTerminalId = typeof id === 'string' && UUID_RE.test(id) ? id : null
   // The newly shown terminal draws its latest output at once.
@@ -868,8 +943,17 @@ function saveScanCache(): void {
 app.whenReady().then(() => {
   // About shows "Version 0.1.0", from package.json, without a separate build number.
   app.setAboutPanelOptions({ applicationVersion: app.getVersion(), version: '' })
+  setRebuildWindow(() => rebuilder.request())
   installMenu()
   createWindow()
+  // Connecting over Screen Sharing, or switching accounts, changes the displays.
+  screen.on('display-added', () => rebuilder.displaysChanged())
+  screen.on('display-removed', () => rebuilder.displaysChanged())
+  screen.on('display-metrics-changed', (_e, _d, changed) => {
+    // The Dock or menu bar changing size moves only the work area.
+    if (changed.some((m) => m !== 'workArea')) rebuilder.displaysChanged()
+  })
+  app.on('did-become-active', () => rebuilder.check())
   // Learn the team's own Linear rules, so the menu can say which of ours they already cover.
   void loadLinearRules()
     .then(installMenu)

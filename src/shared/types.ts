@@ -606,6 +606,13 @@ export type LinearStatus =
   | { connected: true; viewer: string; workspace: LinearWorkspace }
   | { connected: false; error?: string; workspace?: LinearWorkspace }
 
+/** Passed from a window to the one that replaces it (see renderer/src/handover.ts). */
+export interface WindowHandover {
+  state: unknown
+  /** Sessions whose process is running here now. */
+  running: string[]
+}
+
 export interface DeskApi {
   listSessions(): Promise<SessionSummary[]>
   defaultCwd(): Promise<string>
@@ -722,6 +729,10 @@ export interface DeskApi {
   setActiveSession(sessionId: string | null): void
   /** The terminal on screen, if any: its output is delivered without batching. */
   setVisibleTerminal(sessionId: string | null): void
+  /** Keeps what only this window knows, for the window that may replace it. */
+  saveWindowState(state: unknown): void
+  /** What the window this one replaced had open; null for an ordinary new window. */
+  takeWindowState(): Promise<WindowHandover | null>
   getSettings(): Promise<Settings>
   hookStatus(): Promise<HookStatus>
   /** The exact settings.json change (unified diff); empty when nothing would change. */
