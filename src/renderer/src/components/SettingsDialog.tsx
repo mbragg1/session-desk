@@ -135,7 +135,8 @@ export function SettingsDialog({ linear, onManageLinear, onClose, notify }: Prop
               <p className="setting-hint">
                 For an account you use over Screen Sharing: if Session Desk stops updating there while other apps keep working
                 (typing still reaches it), turn this on. The window then times its drawing itself instead of following the display,
-                at a small cost when idle. Only this account changes.
+                at a small cost when idle, and is replaced when the displays change. Window → Rebuild Window (⌥⌘R) replaces it at any
+                time. Only this account changes.
               </p>
               {s.drawForScreenSharing !== s.drawForScreenSharingActive && (
                 <p className="setting-hint warn-text">Quit and reopen Session Desk to apply this.</p>

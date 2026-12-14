@@ -5,6 +5,11 @@ import { store } from './store'
 
 /** Project switching lives in index.ts (it re-points watchers); the menu just calls it. */
 let projectActions: { choose: () => void; open: (path: string) => void } = { choose: () => {}, open: () => {} }
+/** Replacing the window lives in index.ts too. */
+let rebuildWindow = () => {}
+export function setRebuildWindow(action: () => void): void {
+  rebuildWindow = action
+}
 export function setProjectActions(actions: typeof projectActions): void {
   projectActions = actions
 }
@@ -117,7 +122,18 @@ export function installMenu(): void {
     },
     { role: 'editMenu' },
     { role: 'viewMenu' },
-    { role: 'windowMenu' }
+    {
+      role: 'windowMenu',
+      submenu: [
+        { role: 'minimize' },
+        { role: 'zoom' },
+        { type: 'separator' },
+        // For a window that stopped drawing: sessions and unsent text carry over.
+        { label: 'Rebuild Window', accelerator: 'Alt+Cmd+R', click: () => rebuildWindow() },
+        { type: 'separator' },
+        { role: 'front' }
+      ]
+    }
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }

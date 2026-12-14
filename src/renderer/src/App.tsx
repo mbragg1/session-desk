@@ -23,23 +23,8 @@ import { NerfguardPanel } from './components/NerfguardPanel'
 import { ModeButton, modeLabel } from './components/ModeButton'
 import { busyReason, readiness, startWork, startWorkNotice } from './startWork'
 import { draftSummary } from './draft'
+import type { OpenTerm, WindowState } from './handover'
 import { DeleteSessionsDialog } from './components/DeleteSessionsDialog'
-
-interface OpenTerm {
-  id: string
-  resume: boolean
-  cwd: string
-  ticket?: string
-  /** Opening turn, sent once: a restart clears it. */
-  kickoff?: Kickoff
-  prBranch?: PrBranch
-  /** Bumped to remount (restart) a terminal after its process exits. */
-  gen: number
-  exited: boolean
-  exitCode?: number
-  /** When it was opened or restarted: its terminal stays loaded a while so the process starts and settles. */
-  addedAt: number
-}
 
 // Terminals kept loaded besides the one on screen: the most recently viewed.
 // The others are unloaded (their process keeps running; main keeps their
@@ -60,17 +45,18 @@ export function loadedTerminals<T extends { id: string; addedAt: number }>(
   return terms.filter((t) => t.id === activeId || keep.has(t.id) || now - t.addedAt < START_GRACE_MS)
 }
 
-export function App() {
+/** `restored`: what the window this one replaces had open. */
+export function App({ restored = null }: { restored?: WindowState | null }) {
   const [scanned, setScanned] = useState<SessionSummary[]>([])
   // Sessions started from a board card that have no transcript yet (nothing sent).
-  const [pending, setPending] = useState<Record<string, SessionSummary>>({})
+  const [pending, setPending] = useState<Record<string, SessionSummary>>(restored?.pending ?? {})
   // Opens on the Workflow board; a new chat is still what's shown when you deselect a session.
-  const [nav, setNav] = useState<Nav>({ kind: 'workflow' })
-  const [terms, setTerms] = useState<OpenTerm[]>([])
+  const [nav, setNav] = useState<Nav>(restored?.nav ?? { kind: 'workflow' })
+  const [terms, setTerms] = useState<OpenTerm[]>(restored?.terms ?? [])
   // The unused new-session terminal, and the folder it starts in.
-  const [draft, setDraft] = useState<{ id: string; cwd: string } | null>(null)
+  const [draft, setDraft] = useState<{ id: string; cwd: string } | null>(restored?.draft ?? null)
   // Names given to unused chats (no transcript yet to hold them).
-  const [draftNames, setDraftNames] = useState<Record<string, string>>({})
+  const [draftNames, setDraftNames] = useState<Record<string, string>>(restored?.draftNames ?? {})
   const [collapsedProjects, setCollapsedProjects] = useState<string[]>([])
   const [defaultCwd, setDefaultCwd] = useState('')
   // Distinguishes "not loaded yet" from "no projects folder chosen" (a new user).
@@ -378,7 +364,12 @@ export function App() {
 
   // Model/effort chosen here. The scan reports it for sessions; a new chat has
   // no summary yet, so its choice is kept here (it also shows before the scan catches up).
-  const [launchChoice, setLaunchChoice] = useState<Record<string, SessionLaunch>>({})
+  const [launchChoice, setLaunchChoice] = useState<Record<string, SessionLaunch>>(restored?.launchChoice ?? {})
+
+  useEffect(
+    () => window.desk.saveWindowState({ nav, draft, draftNames, pending, terms, launchChoice } satisfies WindowState),
+    [nav, draft, draftNames, pending, terms, launchChoice]
+  )
 
   // Each open session's permission mode, as its terminal shows it.
   const [modes, setModes] = useState<Record<string, PermissionMode>>({})
