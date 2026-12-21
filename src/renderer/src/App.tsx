@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { recheckLinear } from './linearRecheck'
 import type { BoardCard, Kickoff, LinearIssue, LinearStatus, NerfguardAction, PermissionMode, PrBranch, SessionGroup, SessionLaunch, SessionSummary, TicketBranch } from '../../shared/types'
 import { Board } from './components/Board'
 import { LinearSettings } from './components/LinearSettings'
@@ -108,6 +109,13 @@ export function App({ restored = null }: { restored?: WindowState | null }) {
     })
     return window.desk.onSessionsChanged(refresh)
   }, [refresh])
+
+  // The one check at launch can fail (at login, before the network is up):
+  // keep asking while Linear shows as not connected.
+  useEffect(() => {
+    if (!linear || linear.connected) return
+    return recheckLinear(() => window.desk.linearStatus(), setLinear)
+  }, [linear, setLinear])
 
   const sessions = useMemo(() => {
     const known = new Set(scanned.map((s) => s.id))
