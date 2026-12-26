@@ -128,6 +128,8 @@ export interface SessionLaunch {
   /** Only bypassPermissions is chosen at launch; the other modes switch live with Shift+Tab. */
   permissionMode?: 'bypassPermissions'
   effort?: string
+  /** Start it with --chrome (Claude in Chrome), whatever your default is. */
+  chrome?: boolean
   /** When it was chosen (ms): replies after this reflect it. */
   at: number
 }
@@ -634,8 +636,11 @@ export interface DeskApi {
   ticketBranches(ticket: string, prHeads?: { repo: string; branch: string }[]): Promise<TicketBranch[]>
   /** The worktrees a session worked in, found from its working directories. */
   sessionWorktrees(cwds: string[]): Promise<SessionWorktree[]>
-  /** Saves a model and/or effort for this session only (applied the next time it starts). */
-  setSessionLaunch(sessionId: string, choice: { model?: string; effort?: string; permissionMode?: 'bypassPermissions' | null }): Promise<void>
+  /** Saves a model, effort, Bypass and/or Chrome for this session only (applied the next time it starts). */
+  setSessionLaunch(
+    sessionId: string,
+    choice: { model?: string; effort?: string; permissionMode?: 'bypassPermissions' | null; chrome?: boolean }
+  ): Promise<void>
   /** Stops a session's process and resolves once it has exited. */
   ptyStop(sessionId: string): Promise<void>
   /** Opens the session's folder (or the project folder for a new chat) in Finder, Terminal or an editor. */
