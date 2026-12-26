@@ -181,7 +181,7 @@ export const store = {
   },
 
   sessionLaunch: (sessionId: string): SessionLaunch | null => load().sessionLaunch?.[sessionId] ?? null,
-  setSessionLaunch(sessionId: string, choice: { model?: string; effort?: string; permissionMode?: 'bypassPermissions' }) {
+  setSessionLaunch(sessionId: string, choice: { model?: string; effort?: string; permissionMode?: 'bypassPermissions'; chrome?: boolean }) {
     const d = load()
     const prev = d.sessionLaunch?.[sessionId]
     d.sessionLaunch = { ...d.sessionLaunch, [sessionId]: { ...prev, ...choice, at: Date.now() } }

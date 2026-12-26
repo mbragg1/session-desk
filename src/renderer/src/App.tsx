@@ -402,8 +402,11 @@ export function App({ restored = null }: { restored?: WindowState | null }) {
     }
   }
 
-  /** For this session only: saved, then its Claude is restarted with --model/--effort. */
-  const chooseLaunch = async (id: string, choice: { model?: string; effort?: string; permissionMode?: 'bypassPermissions' | null }) => {
+  /** For this session only: saved, then its Claude is restarted with --model/--effort (and --chrome). */
+  const chooseLaunch = async (
+    id: string,
+    choice: { model?: string; effort?: string; permissionMode?: 'bypassPermissions' | null; chrome?: boolean }
+  ) => {
     try {
       await window.desk.setSessionLaunch(id, choice)
       // The local copy only drives the model/effort display; null clears bypass.
@@ -418,7 +421,9 @@ export function App({ restored = null }: { restored?: WindowState | null }) {
       setTerms((ts) =>
         ts.map((t) => (t.id === id ? { ...t, resume, kickoff: undefined, prBranch: undefined, gen: t.gen + 1, addedAt: Date.now(), exited: false } : t))
       )
-      notify(resume ? 'Restarting this session with the new setting' : 'Applied to this new chat')
+      // A session that isn't open here has nothing to restart: the choice waits for its next start.
+      const open = terms.some((t) => t.id === id)
+      notify(!open ? 'Saved; applies when this session next starts' : resume ? 'Restarting this session with the new setting' : 'Applied to this new chat')
     } catch (e) {
       notify(errorMessage(e), 'error')
     }
@@ -489,6 +494,9 @@ export function App({ restored = null }: { restored?: WindowState | null }) {
               groups={groups}
               runningHere={runningIds.has(selected.id)}
               onStop={() => window.desk.ptyKill(selected.id)}
+              chrome={!!(selected.launch ?? launchChoice[selected.id])?.chrome}
+              chromeBlocked={busyReason(readiness(selected, runningIds))}
+              onChrome={(on) => chooseLaunch(selected.id, { chrome: on })}
               onRename={renameSession}
               requestDelete={requestDelete}
               notify={notify}

@@ -146,6 +146,28 @@ function spawnClaude(args: string[], cwd: string, cols: number, rows: number): p
   })
 }
 
+/**
+ * The arguments for a session's claude. `brief` is appended to its system
+ * prompt: on new sessions, and on a resume that kicks off ticket work.
+ * `prompt` is sent as the opening turn.
+ */
+export function claudeArgs(req: Pick<PtyStartRequest, 'sessionId' | 'resume' | 'kickoff' | 'launch'>, brief?: string, prompt?: string): string[] {
+  const args = req.resume ? ['--resume', req.sessionId] : ['--session-id', req.sessionId]
+  if (brief && (!req.resume || req.kickoff)) args.push('--append-system-prompt', brief)
+  // The session's own model and effort: flags apply to this process only, unlike /model.
+  if (req.launch?.model) args.push('--model', req.launch.model)
+  if (req.launch?.effort) args.push('--effort', req.launch.effort)
+  // Claude in Chrome connects when Claude starts, so it's a launch choice too.
+  if (req.launch?.chrome) args.push('--chrome')
+  // Planning runs in plan mode: Claude can read but not edit until you approve.
+  const plan = !!prompt && !!req.kickoff && PLAN_KICKOFFS.has(req.kickoff)
+  // Bypass can't be reached with Shift+Tab: it's chosen at launch (unless a plan kickoff sets plan mode).
+  if (req.launch?.permissionMode === 'bypassPermissions' && !plan) args.push('--permission-mode', 'bypassPermissions')
+  if (plan) args.push('--permission-mode', 'plan')
+  if (prompt) args.push('--', prompt)
+  return args
+}
+
 export class PtyManager {
   private terms = new Map<string, Term>()
   private ended = new Map<string, string>()
@@ -209,18 +231,7 @@ export class PtyManager {
     if (existing) return existing.buffer.text()
     this.ended.delete(req.sessionId)
 
-    const args = req.resume ? ['--resume', req.sessionId] : ['--session-id', req.sessionId]
-    if (brief && (!req.resume || req.kickoff)) args.push('--append-system-prompt', brief)
-    // Planning runs in plan mode: Claude can read but not edit until you approve.
-    // The session's own model and effort: flags apply to this process only, unlike /model.
-    if (req.launch?.model) args.push('--model', req.launch.model)
-    if (req.launch?.effort) args.push('--effort', req.launch.effort)
-    // Bypass can't be reached with Shift+Tab: it's chosen at launch (unless a plan kickoff sets plan mode).
-    if (req.launch?.permissionMode === 'bypassPermissions' && !(prompt && req.kickoff && PLAN_KICKOFFS.has(req.kickoff))) {
-      args.push('--permission-mode', 'bypassPermissions')
-    }
-    if (prompt && req.kickoff && PLAN_KICKOFFS.has(req.kickoff)) args.push('--permission-mode', 'plan')
-    if (prompt) args.push('--', prompt)
+    const args = claudeArgs(req, brief, prompt)
     const proc = spawnClaude(args, req.cwd, req.cols, req.rows)
     const term: Term = { proc, buffer: new Replay(), tail: '', mode: null }
     this.terms.set(req.sessionId, term)

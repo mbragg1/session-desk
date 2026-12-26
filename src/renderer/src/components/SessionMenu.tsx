@@ -10,13 +10,19 @@ interface Props {
   groups: SessionGroup[]
   runningHere: boolean
   onStop: () => void
+  /** Whether this session starts with Claude in Chrome (--chrome). */
+  chrome: boolean
+  /** Why it can't be restarted right now, for the tooltip; null when it can. */
+  chromeBlocked: string | null
+  /** Saves the choice and restarts the session with it. */
+  onChrome: (on: boolean) => void
   onRename: (s: SessionSummary, name: string) => Promise<void>
   requestDelete: SessionActionHandlers['requestDelete']
   notify: SessionActionHandlers['notify']
 }
 
 /** Session title in the top bar with a dropdown of session actions, as in the native app. */
-export function SessionMenu({ session, groups, runningHere, onStop, onRename, requestDelete, notify }: Props) {
+export function SessionMenu({ session, groups, runningHere, onStop, chrome, chromeBlocked, onChrome, onRename, requestDelete, notify }: Props) {
   const [open, setOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
@@ -46,6 +52,11 @@ export function SessionMenu({ session, groups, runningHere, onStop, onRename, re
     core.rename,
     core.move,
     ...(runningHere ? [{ label: 'Stop session', onSelect: onStop }] : []),
+    {
+      label: runningHere ? (chrome ? 'Restart without Chrome' : 'Restart with Chrome') : chrome ? 'Start without Chrome' : 'Start with Chrome',
+      onSelect: () => onChrome(!chrome),
+      disabled: chromeBlocked ?? false
+    },
     'divider',
     {
       label: 'Open in Terminal',

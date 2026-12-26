@@ -64,6 +64,12 @@ describe('a session’s own model and effort', () => {
     await store.setSessionLaunch(id, { model: 'sonnet' })
     await store.setSessionLaunch(id, { effort: 'low' })
     expect(store.sessionLaunch(id)).toMatchObject({ model: 'sonnet', effort: 'low' })
+    await store.setSessionLaunch(id, { chrome: true })
+    expect(store.sessionLaunch(id)).toMatchObject({ model: 'sonnet', effort: 'low', chrome: true })
+    // Off is saved as no choice; the rest stays.
+    await store.setSessionLaunch(id, { chrome: undefined })
+    expect(store.sessionLaunch(id)?.chrome).toBeUndefined()
+    expect(store.sessionLaunch(id)).toMatchObject({ model: 'sonnet', effort: 'low' })
     await store.forgetSession(id)
     expect(store.sessionLaunch(id)).toBeNull()
   })

@@ -197,6 +197,8 @@ Drag files or images from Finder onto a session's terminal: their paths are type
 
 Under the terminal, two buttons show the session's model and effort (from Claude's latest reply) and change them for that session only: the app saves the choice and restarts its Claude with `--model`/`--effort`, so your defaults for new sessions never change (typing `/model` or `/effort` would change them). If your default model has the 1M context (`opus[1m]`), picking another version of that family keeps it. The buttons are disabled, with the reason, while Claude is working, a question or permission prompt is open, or the session is open in another app.
 
+**Chrome.** The session's title menu has **Restart with Chrome**: the app saves the choice and restarts that session's Claude with `--chrome` (Claude in Chrome), and keeps starting it that way until you pick **Restart without Chrome**. Your own default never changes. For a session that isn't open the item reads **Start with Chrome** and applies the next time it starts. It is disabled, with the reason, in the same cases as the model buttons.
+
 The list comes from the model catalog Claude Code caches for your account (`~/.claude/cache/model-catalog`, refreshed about hourly), so new models appear without an app update: main models first, older ones under More models, each with its own effort levels and badges. Models newer than your installed Claude Code are left out. If the catalog can't be read, a built-in list is used.
 
 ## Mode

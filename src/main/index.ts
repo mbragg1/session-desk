@@ -829,7 +829,13 @@ ipcMain.handle('pty:kill', (_e, id: string) => ptys.kill(id))
 ipcMain.handle('pty:stop', (_e, id: string) => ptys.stop(String(id)))
 ipcMain.handle('session:setLaunch', async (_e, id: string, choice: { model?: unknown; effort?: unknown }) => {
   if (!UUID_RE.test(String(id))) throw new Error('not a session id')
-  const next: { model?: string; effort?: string } = {}
+  const next: { model?: string; effort?: string; chrome?: boolean } = {}
+  const chrome = (choice as { chrome?: unknown })?.chrome
+  if (chrome !== undefined) {
+    if (typeof chrome !== 'boolean') throw new Error('chrome must be on or off')
+    // Off is stored as no choice, so the session follows your own default again.
+    next.chrome = chrome || undefined
+  }
   // Only what the catalog offers this account (or the built-in list), never an arbitrary flag value.
   const { models } = await readModelCatalog()
   if (choice?.model !== undefined) {
